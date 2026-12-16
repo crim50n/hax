@@ -32,32 +32,28 @@ def main() -> None:
             "HAX_TRANSCRIPT": "transcript.txt",
         }
 
-        def run(*args: str) -> str:
+        def run(*args: str, timeout: int = 30) -> str:
             result = subprocess.run(
                 [exe, *args],
                 cwd=work,
                 env=env,
                 input=b"",
                 stdout=subprocess.PIPE,
-                timeout=30,
+                timeout=timeout,
                 check=True,
             )
             return result.stdout.decode("utf-8").strip()
 
         def acl(path: Path) -> str:
-            return subprocess.check_output(
-                [
-                    system / "System32/WindowsPowerShell/v1.0/powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-Acl -LiteralPath $env:FILE).GetSecurityDescriptorSddlForm('Access')",
-                ],
-                cwd=work,
-                env={**env, "FILE": str(path)},
-                text=True,
+            # /save writes the name and SDDL on separate lines, independent of the console locale.
+            saved = work / "acl.txt"
+            subprocess.run(
+                [system / "System32/icacls.exe", path, "/save", saved],
+                stdout=subprocess.PIPE,
+                check=True,
                 timeout=15,
-            ).strip()
+            )
+            return saved.read_text(encoding="utf-16-le").splitlines()[1]
 
         print(run("--version"))
         script = work / "turns.txt"
@@ -96,7 +92,8 @@ def main() -> None:
             encoding="utf-8",
             newline="\n",
         )
-        assert run("-p", "test") == "finished"
+        # This batch starts six PowerShell processes, including the runner's cold start.
+        assert run("-p", "test", timeout=120) == "finished"
         transcript = (work / "transcript.txt").read_text(encoding="utf-8")
         assert "[powershell]" in transcript and "[bash]" not in transcript
         assert "`curl.exe`" in transcript
@@ -167,6 +164,7 @@ def main() -> None:
             ],
             cwd=work,
             env=env,
+            stdin=subprocess.DEVNULL,
             check=True,
             timeout=15,
         )
