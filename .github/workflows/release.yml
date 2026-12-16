@@ -27,7 +27,7 @@ jobs:
           - os: ubuntu-26.04-arm
             platform: linux
             arch: aarch64
-          - os: macos-latest
+          - os: macos-15
             platform: macos
             arch: arm64
     env:

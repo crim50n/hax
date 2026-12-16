@@ -57,7 +57,7 @@ jobs:
             build_dir: build-release
             install: true
           - name: macos
-            os: macos-latest
+            os: macos-15
             lint: true
             install: true
     env:
