@@ -10,8 +10,8 @@ and the environment shown to the model are all based on the current directory.
    `@path` rather than pasting large files into the prompt.
 3. Let hax inspect the project before prescribing an implementation. Put durable build, test,
    formatting, and safety rules in `AGENTS.md`.
-4. Press Esc once when you want to pause after the current step and steer. Use Esc twice only when
-   the current model request or command must stop immediately.
+4. Type and press Enter to steer as hax works, or Ctrl-X then Enter to queue the next task. Press
+   Esc once to pause after the current step, twice to stop the request or command immediately.
 5. Review the diff and validation results before accepting the work. hax has no per-command approval
    prompts and is not a security boundary; use OS-level isolation for untrusted work.
 
@@ -44,6 +44,7 @@ hax --usage                      # account usage across providers
 | `--effort=LEVEL` | Select reasoning effort for this run. |
 | `--preset=NAME` | Apply a named preset; explicit provider/model/effort flags still win. `hax NAME` is a shortcut for it. |
 | `--usage` | Print account usage, as `/usage` does, and exit. Reports on the provider `--provider` or `--preset` selects, or else on every provider that reports usage and has credentials. |
+| `--md[=WHEN] [FILE]` | Print a Markdown file, or piped stdin, and exit: formatted on a terminal as in the REPL, unchanged when piped or redirected. `--md=always` formats it wherever it goes, as for `less -R`. |
 | `-h`, `--help` | Show current CLI help. |
 | `-v`, `--version` | Show the version. |
 
@@ -135,7 +136,9 @@ The editor supports common readline-style movement and history keys. Notable hax
 
 | Key | Action |
 | --- | --- |
-| Enter | Submit; at a paused empty prompt, continue without adding a message. |
+| Enter | Submit; while working, steer. At a paused empty prompt, continue. |
+| Ctrl-X then Enter | Queue a prompt for after the current task. |
+| Ctrl-X then Q | Manage queued prompts while working. |
 | Shift-Enter | Insert a newline if the terminal sends LF for it. |
 | Up / Down | Recall previous/next prompts. |
 | Ctrl-R | Search prompt history. |
@@ -240,6 +243,19 @@ hax reports the problem rather than silently choosing another backend.
 existing sessions or disable prompt recall.
 
 ## Pausing and steering
+
+You can type while hax is answering or running a tool. Press Enter to give it new direction.
+The model sees your message on its next request, after any tools it already requested finish.
+If the answer ends first, hax sends your message as the next prompt.
+
+For a separate task, type it and press Ctrl-X, then Enter. Queued prompts run one at a time in
+order after the current task finishes. The status area shows the count and first prompt. Press
+Enter with no text to turn the first queued prompt into an immediate correction. Ctrl-X then Q
+opens the queue: use Up and Down to select, Enter to steer, Ctrl-U to return the text to the
+editor, Ctrl-D to delete, or Esc to close.
+
+Unfinished text stays in the editor. A pause, interruption, error, or turn limit stops automatic
+delivery. Recall unsent messages with Up. Use slash commands at the idle prompt.
 
 The first Esc requests a clean pause. Work already in flight normally finishes, including tool calls
 and compaction, and hax returns to a prompt before the next model request. If the compaction ran

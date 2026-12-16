@@ -269,4 +269,8 @@ typedef int (*input_byte_reader)(void *user);
  * abandoned sequences return INPUT_ACTION_NONE. */
 enum input_action input_core_decode_escape(input_byte_reader read, void *user);
 
+/* Apply an editing key shared by the prompt and the in-flight editor. Returns zero for
+ * unhandled keys, including submission, paste and modal actions. */
+int input_edit_key(struct input *in, unsigned char key, enum input_action action);
+
 #endif /* HAX_TERMINAL_INPUT_CORE_H */

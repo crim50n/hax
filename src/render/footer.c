@@ -16,6 +16,8 @@
 #include "render/spinner.h"
 #include "system/clock.h"
 #include "terminal/ansi.h"
+#include "terminal/inbox.h"
+#include "terminal/input_core.h"
 #include "terminal/live_region.h"
 #include "terminal/sgr.h"
 #include "terminal/width.h"
@@ -52,6 +54,7 @@ struct footer {
     struct live_region region;
 
     struct disp *disp; /* borrowed; NULL when unattached */
+    struct inbox *inbox;
     struct disp_live_area live;
     /* Stepped aside for the attached output; changes meanwhile are painted on resume. */
     int suspended;
@@ -122,11 +125,18 @@ static void draw_frame_locked(struct footer *footer)
     if (footer->mode == FOOTER_HIDDEN)
         return;
 
-    struct footer_row rows[FOOTER_ROWS_MAX + 2];
+    struct footer_row rows[FOOTER_ROWS_MAX + 4];
+    struct buf pending = {0}, draft = {0};
+    int height = term_height();
+    int width = term_width();
+    if (footer->inbox && height >= 4)
+        inbox_preview(footer->inbox, width, &pending, &draft);
+    int show_pending = pending.len && (!draft.len || height >= 5);
+    int extra = show_pending + (draft.len != 0);
     int count = 0;
     int prepared = 0;
     if (footer->mode == FOOTER_ROWS)
-        prepared = footer_rows_that_fit(footer->row_count, term_height());
+        prepared = footer_rows_that_fit(footer->row_count, height - extra);
     if (prepared > 0) {
         /* The newest rows are kept. */
         for (int row = footer->row_count - prepared; row < footer->row_count; row++)
@@ -137,13 +147,19 @@ static void draw_frame_locked(struct footer *footer)
     buf_init(&status);
     int status_cells = format_status_locked(footer, &status);
     rows[count++] = (struct footer_row){status.data ? status.data : "", status_cells};
+    if (show_pending)
+        rows[count++] = (struct footer_row){pending.data, input_core_prompt_width(pending.data)};
+    if (draft.len)
+        rows[count++] = (struct footer_row){draft.data, input_core_prompt_width(draft.data)};
 
     struct buf frame;
     buf_init(&frame);
-    footer_build_frame(&frame, &footer->region, rows, count, term_width());
+    footer_build_frame(&frame, &footer->region, rows, count, width);
     write_frame_locked(&frame);
     buf_free(&frame);
     buf_free(&status);
+    buf_free(&pending);
+    buf_free(&draft);
 }
 
 int footer_build_return(struct buf *out, const struct disp *disp, int gap_rows, int parked_cols,
@@ -348,6 +364,15 @@ void footer_set_label_override(struct footer *footer, footer_label_override_fn o
     pthread_mutex_lock(&footer->mutex);
     footer->label_override = override;
     footer->label_override_user = user;
+    pthread_mutex_unlock(&footer->mutex);
+}
+
+void footer_set_inbox(struct footer *footer, struct inbox *box)
+{
+    if (!footer)
+        return;
+    pthread_mutex_lock(&footer->mutex);
+    footer->inbox = box;
     pthread_mutex_unlock(&footer->mutex);
 }
 

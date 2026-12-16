@@ -13,6 +13,11 @@
 
 #define OS_RELEASE_FILE_CAP (64u * 1024u)
 
+const char *os_hax_command(void)
+{
+    return "hax";
+}
+
 static char *os_release_decode_value(const char *value, size_t len)
 {
     while (len > 0 && (value[len - 1] == '\r' || value[len - 1] == ' ' || value[len - 1] == '\t'))

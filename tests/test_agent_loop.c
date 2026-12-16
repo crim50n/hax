@@ -455,6 +455,7 @@ struct loop_test_ctx {
     int cancel_at;
     int pause_at;
     int continued;
+    int steered;
 };
 
 static void count_turn_begin(void *user)
@@ -620,6 +621,57 @@ static void test_loop_runs_tool_chain(void)
     EXPECT(tool_results == 1);
     EXPECT(usage_items == 2);
 
+    agent_loop_result_destroy(&result);
+    agent_session_free(&session);
+}
+
+static char *steer_after_tools(void *user)
+{
+    struct loop_test_ctx *ctx = user;
+    if (ctx->tools_run != 2 || ctx->steered)
+        return NULL;
+    ctx->steered = 1;
+    return xstrdup("use the second result");
+}
+
+static int steered_stream(struct provider *p, const struct context *ctx, const char *model,
+                          stream_cb cb, void *user, http_tick_cb tick, void *tick_user)
+{
+    if (chain_turn == 1) {
+        size_t n = ctx->n_items;
+        EXPECT(n >= 5);
+        if (n >= 5) {
+            EXPECT(ctx->items[n - 5].kind == ITEM_TOOL_RESULT);
+            EXPECT(ctx->items[n - 4].kind == ITEM_TOOL_RESULT);
+            EXPECT(ctx->items[n - 3].kind == ITEM_TURN_USAGE);
+            EXPECT(ctx->items[n - 2].kind == ITEM_TURN_BOUNDARY);
+            EXPECT(ctx->items[n - 1].kind == ITEM_USER_MESSAGE);
+            EXPECT_STR_EQ(ctx->items[n - 1].text, "use the second result");
+        }
+    }
+    return chain_stream(p, ctx, model, cb, user, tick, tick_user);
+}
+
+static void test_steer_after_tool_batch(void)
+{
+    struct agent_session session;
+    session_init(&session);
+    session_enable_tools(&session);
+    agent_session_add_user(&session, "start");
+    struct provider provider = {.name = "test", .stream = steered_stream};
+    struct loop_test_ctx ctx = {0};
+    chain_turn = 0;
+    chain_two_tools = 1;
+    struct agent_loop_params params = {
+        .session = &session,
+        .provider = &provider,
+        .hooks = {.user = &ctx, .tool_call = run_test_tool, .take_steering = steer_after_tools},
+    };
+    struct agent_loop_result result;
+    agent_loop_run(&params, &result);
+    EXPECT(result.outcome == AGENT_LOOP_COMPLETE && result.turns == 2);
+    EXPECT(result.final_items_from > 0 &&
+           session.items[result.final_items_from - 1].kind == ITEM_USER_MESSAGE);
     agent_loop_result_destroy(&result);
     agent_session_free(&session);
 }
@@ -1592,6 +1644,7 @@ int main(void)
     test_loop_records_usage_per_served_attempt();
     test_empty_cancel_leaves_no_trace();
     test_loop_runs_tool_chain();
+    test_steer_after_tool_batch();
     test_loop_enforces_max_turns();
     test_loop_cancels_tool_batch();
     test_loop_cancel_still_refuses_disabled_tool();

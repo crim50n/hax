@@ -21,8 +21,12 @@
 #define rename     win_replace
 
 char *win_getcwd(char *buf, int size);
+int win_portable_init(void);
+/* Absolute Data directory, or NULL for a normal installation. Fixed before config loads. */
+const char *win_portable_dir(void);
 int win_replace(const char *source, const char *destination);
 int win_replace_project(const char *source, const char *destination, int existed);
+int win_same_file(int left_fd, int right_fd);
 int win_mkstemp(char *path, int private_file);
 int win_lock(int fd);
 int win_touch(const char *path);

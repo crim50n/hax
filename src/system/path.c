@@ -167,15 +167,27 @@ static char *xdg_hax_path(const char *env_name, const char *home_relative,
 
 char *xdg_hax_config_path(const char *relative_path)
 {
+#ifdef _WIN32
+    if (win_portable_dir())
+        return xasprintf("%s/settings/%s", win_portable_dir(), relative_path);
+#endif
     return xdg_hax_path("XDG_CONFIG_HOME", ".config", relative_path);
 }
 
 char *xdg_hax_state_path(const char *relative_path)
 {
+#ifdef _WIN32
+    if (win_portable_dir())
+        return xasprintf("%s/state/%s", win_portable_dir(), relative_path);
+#endif
     return xdg_hax_path("XDG_STATE_HOME", ".local/state", relative_path);
 }
 
 char *xdg_hax_cache_path(const char *relative_path)
 {
+#ifdef _WIN32
+    if (win_portable_dir())
+        return xasprintf("%s/cache/%s", win_portable_dir(), relative_path);
+#endif
     return xdg_hax_path("XDG_CACHE_HOME", ".cache", relative_path);
 }

@@ -17,6 +17,13 @@ On Windows, `~` defaults to `%USERPROFILE%` when `HOME` is unset.
 | Sessions and prompt history | `~/.local/state/hax/sessions/<encoded-cwd>/` |
 | Model metadata cache | `~/.cache/hax/catalog.json` |
 
+On Windows, `HaxPortable.exe` uses `Data` beside the executable instead of the XDG directories.
+Put `config.json`, `AGENTS.md` and `skills/` in `Data/settings/`. Saved selections, logins,
+sessions and history go in `Data/state/`, and model metadata goes in `Data/cache/`.
+Project instructions and skills still come from the working project. The portable version skips
+the shared `~/.agents/skills/` directory. Moving the executable and `Data` together preserves your
+settings and conversations; session lookup still uses the project's full path.
+
 `config.json` expresses durable, user-owned intent. It is suitable for a dotfiles repository or a
 symlink from one, provided secrets remain in environment variables. `state.json` is machine-local
 convenience state written by hax when you use the interactive selectors; do not edit or version it.

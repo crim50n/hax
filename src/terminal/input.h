@@ -18,6 +18,9 @@ void input_free(struct input *in);
  * and editing continues. */
 char *input_readline(struct input *in, const char *prompt);
 
+/* Read through the end marker after a bracketed paste starts. Returns an owned body. */
+char *input_read_paste(void);
+
 /* Add a non-empty line with erasedups semantics. When persistence is open, append it to
  * disk as well. */
 void input_history_add(struct input *in, const char *line);

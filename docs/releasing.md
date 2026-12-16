@@ -26,20 +26,22 @@ the release. Prerelease tags (`-rc.N`) are published as GitHub prereleases.
 
 ## Windows binaries
 
-CI builds `hax.exe` for Windows x64 on pushes and pull requests. To build it separately, run
-[Windows](../../../actions/workflows/windows.yml) from the Actions tab.
-Download `binary-windows-x86_64` from the run's artifacts.
-The build cross-compiles on Ubuntu and runs the executable on Windows with only System32 on `PATH`.
+CI builds `hax.exe` and `HaxPortable.exe` for Windows x64 on pushes and pull requests. To run
+just the [Windows workflow](../../../actions/workflows/windows.yml), use the Actions tab.
+Download `binary-windows-x86_64` or `binary-windows-x86_64-portable` from the run's artifacts.
+[`scripts/build_windows.sh`](../scripts/build_windows.sh) cross-compiles on Ubuntu. The Windows job
+runs both executables with only System32 on `PATH`.
 
-For a `v*` tag, the release workflow runs the Windows build once, tests the executable from
-`hax-X.Y.Z+xN-windows-x86_64.zip`, and publishes that same archive with its checksum in `SHA256SUMS`.
+For a `v*` tag, the release workflow tests the executables from `hax-X.Y.Z+xN-windows-x86_64.zip`
+and `hax-X.Y.Z+xN-windows-x86_64-portable.zip`, then publishes both archives with their checksums
+in `SHA256SUMS`.
 
 ## Version pins
 
 These versions are pinned in-tree and never move on their own. Check them before a release:
 
 - libcurl and jansson: `CURL_*` in `scripts/build_linux.sh`, `JANSSON_*` in
-  `scripts/build_macos.sh`, and both downloads in `scripts/build_windows.py`. Bump when upstream has
+  `scripts/build_macos.sh`, and both in `scripts/windows_deps.cmake`. Bump when upstream has
   shipped security fixes, along with the checksum. Other Linux libraries come from Alpine's
   current packages.
 - The Codex CLI version in the `codex` provider's User-Agent (`src/providers/registry.c`). The

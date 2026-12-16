@@ -11,6 +11,50 @@ import tempfile
 from pathlib import Path
 
 
+def test_portable(exe: Path, work: Path, env: dict[str, str]) -> None:
+    # Keep the working project fixed while moving the whole portable installation.
+    install = work / "user's portable 中"
+    install.mkdir()
+    shutil.copyfile(exe, install / exe.name)
+    profile = work / "profile"
+    profile.mkdir()
+    env = dict(
+        env,
+        USERPROFILE=str(profile),
+        XDG_CONFIG_HOME=str(profile),
+        XDG_STATE_HOME=str(profile),
+        XDG_CACHE_HOME=str(profile),
+    )
+
+    def run(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [install / exe.name, *args],
+            cwd=work,
+            env=env,
+            input=b"",
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+
+    run("--version")
+    settings = install / "Data/settings"
+    (settings / "config.json").write_text('{"providers.mock.script":"portable.txt"}')
+    (work / "portable.txt").write_bytes(b"text portable answer\nend-turn\n")
+    result = run("-p", "first")
+    assert result.stdout.strip() == b"portable answer", result
+    session = next((install / "Data/state/sessions").rglob("*.jsonl"))
+    original_size = session.stat().st_size
+    moved = work / "moved folder"
+    relative = session.relative_to(install)
+    install = install.rename(moved)
+    result = run("-c", "-p", "second")
+    assert result.stdout.strip() == b"portable answer", result
+    assert (install / relative).stat().st_size > original_size
+    assert (install / exe.name).as_posix().encode() in result.stderr
+    assert not list(profile.iterdir()) and not (work / "Data").exists()
+
+
 def main() -> None:
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="hax windows ") as folder:
@@ -57,6 +101,28 @@ def main() -> None:
             return saved.read_text(encoding="utf-16-le").splitlines()[1]
 
         print(run("--version"))
+        notes = work / "café 中.md"
+        notes.write_bytes("# Notes\r\n\r\n**café 中**\x1a\r\n".encode())
+        copy = work / "copy.md"
+        with copy.open("wb") as output:
+            subprocess.run(
+                [exe, "--md", notes], cwd=work, env=env, stdout=output, check=True, timeout=15
+            )
+        assert copy.read_bytes() == notes.read_bytes()
+        with notes.open("ab") as output:
+            result = subprocess.run(
+                [exe, "--md=always", notes.name],
+                cwd=work,
+                env=env,
+                stdout=output,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=15,
+            )
+        assert result.returncode == 1 and b"is also the output" in result.stderr, result
+        assert notes.read_bytes() == copy.read_bytes()
+        assert "\x1b[1m" in run("--md=always", notes.name)
+
         script = work / "turns.txt"
         project = work / "café 中.txt"
         project.write_bytes(b"before")
@@ -167,6 +233,9 @@ def main() -> None:
             env["HAX_POWERSHELL_PATH"] = pwsh
             run("-p", "run `[IO.File]::WriteAllText('edition.txt', $PSVersionTable.PSEdition)`")
             assert (work / "edition.txt").read_bytes() == b"Core"
+
+        portable = Path(sys.argv[2]) if len(sys.argv) > 2 else exe.with_name("HaxPortable.exe")
+        test_portable(portable.resolve(), work, env)
 
 
 if __name__ == "__main__":

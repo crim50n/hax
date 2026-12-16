@@ -18,7 +18,7 @@
 #include "terminal/ansi.h"
 #include "terminal/input.h"
 
-static void render_user_message(struct render_ctx *render, const char *text)
+void history_render_user(struct render_ctx *render, const char *text)
 {
     render_open_block(render);
     /* Match the editor's configured width rather than the raw terminal width. */
@@ -236,7 +236,7 @@ static void render_streamed_range(struct render_ctx *render, const struct item *
             else if (item->origin == ITEM_ORIGIN_TASK_NOTE)
                 render_dim_marker(render, item->text ? item->text : "");
             else if (item->origin == ITEM_ORIGIN_NONE)
-                render_user_message(render, item->text);
+                history_render_user(render, item->text);
             break;
         case ITEM_ASSISTANT_MESSAGE:
             render_assistant(render, item);

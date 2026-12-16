@@ -255,10 +255,12 @@ static const struct slash_command COMMANDS[] = {
  * omitted: users who know readline already know them, and listing
  * everything would push the more useful bindings off the screen. */
 static const struct shortcut SHORTCUTS[] = {
-    {.key = "enter", .description = "submit prompt"},
+    {.key = "enter", .description = "submit prompt or steer the next model request"},
     {.key = "shift-enter",
      .description = "insert newline (terminal must be configured to send LF)"},
-    {.key = "esc", .description = "pause after the current step to steer the model"},
+    {.key = "ctrl-x enter", .description = "queue a prompt for after the current task"},
+    {.key = "ctrl-x q", .description = "manage queued prompts"},
+    {.key = "esc", .description = "pause after the current step"},
     {.key = "esc esc", .description = "interrupt model or running tool immediately"},
     {.key = "ctrl-c", .description = "cancel current prompt line"},
     {.key = "ctrl-d", .description = "quit (on empty prompt)"},
@@ -279,25 +281,36 @@ static int is_name_byte(unsigned char c)
     return isalnum(c) || c == '_' || c == '-';
 }
 
-static int parse_command(const char *line, struct parsed_command *parsed)
+/* The command name occupies [1, name_end). Completion also accepts a bare slash. */
+static int scan_command_name(const char *line, size_t *name_end)
 {
     if (!line || line[0] != '/')
         return 0;
+    size_t end = 1;
+    while (is_name_byte((unsigned char)line[end]))
+        end++;
+    if (line[end] != '\0' && !isspace((unsigned char)line[end]))
+        return 0;
+    *name_end = end;
+    return 1;
+}
 
-    const char *name = line + 1;
-    const char *cursor = name;
-    while (*cursor && !isspace((unsigned char)*cursor)) {
-        /* Restrict command-shaped input so paths and terminal control bytes pass through. */
-        if (!is_name_byte((unsigned char)*cursor))
-            return 0;
-        cursor++;
-    }
-    if (cursor == name)
+int slash_is_command(const char *line)
+{
+    size_t end;
+    return scan_command_name(line, &end) && end > 1;
+}
+
+static int parse_command(const char *line, struct parsed_command *parsed)
+{
+    size_t end;
+    if (!scan_command_name(line, &end) || end == 1)
         return 0;
 
-    size_t name_length = (size_t)(cursor - name);
+    const char *cursor = line + end;
+    size_t name_length = end - 1;
     parsed->name = xmalloc(name_length + 1);
-    memcpy(parsed->name, name, name_length);
+    memcpy(parsed->name, line + 1, name_length);
     parsed->name[name_length] = '\0';
 
     while (*cursor && isspace((unsigned char)*cursor))
@@ -369,22 +382,6 @@ raw_output:
 }
 
 /* ---------- completion and prompt hints ---------- */
-
-/* The command name occupies [1, name_end) of a line that starts with a slash. Return 0 for input
- * that is not command-shaped, such as a path, so no completion or hint applies. */
-static int scan_command_name(const char *line, size_t *name_end)
-{
-    if (line[0] != '/')
-        return 0;
-
-    size_t end = 1;
-    while (is_name_byte((unsigned char)line[end]))
-        end++;
-    if (line[end] != '\0' && !isspace((unsigned char)line[end]))
-        return 0;
-    *name_end = end;
-    return 1;
-}
 
 /* `text` is the command line after its slash, up to the cursor. Collect the choices matching its
  * last word, which `*word` points at; that word is the command name when no space precedes it. */

@@ -12,4 +12,7 @@ char *os_release_name_with_fallback(const char *primary_path, const char *fallba
 /* Return a malloc'd userland and kernel description for the Environment section. */
 char *os_description(void);
 
+/* Borrowed shell command for starting another instance with the same storage layout. */
+const char *os_hax_command(void);
+
 #endif /* HAX_SYSTEM_OS_H */

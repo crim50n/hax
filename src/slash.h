@@ -11,6 +11,9 @@ enum slash_result {
     SLASH_BAD_USAGE,
 };
 
+/* True for command-shaped input, including unknown commands but excluding paths. */
+int slash_is_command(const char *line);
+
 /* Dispatch `line` when it starts with a slash and a bareword command name. Non-command input is
  * silent; every other result consumes the line and prints any required diagnostic. `state` and its
  * renderer must be live for consumed input. */

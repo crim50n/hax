@@ -27,7 +27,8 @@ char *path_relativize(const char *path, const char *cwd);
 int path_climb_to_parent(char *dir);
 
 /* Return an allocated `<base>/hax/<relative_path>`, using the named non-empty XDG base or the HOME
- * fallback. Return NULL when neither base is available. */
+ * fallback. Return NULL when neither base is available. HaxPortable instead resolves these
+ * paths under Data/settings, Data/state and Data/cache beside the executable. */
 char *xdg_hax_config_path(const char *relative_path); /* XDG_CONFIG_HOME or HOME/.config */
 char *xdg_hax_state_path(const char *relative_path);  /* XDG_STATE_HOME or HOME/.local/state */
 char *xdg_hax_cache_path(const char *relative_path);  /* XDG_CACHE_HOME or HOME/.cache */

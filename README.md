@@ -57,21 +57,34 @@ No Bash, WSL, MSYS2, or extra DLLs are needed. The command tool is called `power
 Windows and `bash` on Unix.
 Set `HAX_POWERSHELL_PATH` to the path to `pwsh.exe` to use PowerShell 7.
 
+For a portable installation, extract the `-portable.zip` release archive or the
+`binary-windows-x86_64-portable` Actions artifact into a writable location.
+From your project directory, run `C:\PortableApps\HaxPortable\HaxPortable.exe` (adjust the path
+to match your installation). It creates `Data` beside the executable and keeps configuration,
+logins, sessions, history and cache there. Move the entire folder to keep your data, or replace
+just the executable to update.
+
 To build in PowerShell, put Git, a 64-bit MinGW-w64 GCC toolchain with POSIX threads
-(including `windres` and `strip`), Python 3.12+, Meson, Ninja, CMake and `pkg-config` on `PATH`:
+(including `windres` and `strip`), Meson, Ninja, CMake 3.19+ and `pkg-config` on `PATH`:
 
 ```powershell
 git clone https://github.com/crim50n/hax.git
 cd hax
-python scripts/build_windows.py
+$env:CC = 'gcc'
+$env:PKG_CONFIG_PATH = ''
+$env:PKG_CONFIG_LIBDIR = "$PWD\build-windows\deps\prefix\lib\pkgconfig"
+cmake -P scripts/windows_deps.cmake
+meson setup build-windows --buildtype=release -Dprefer_static=true
+meson compile -C build-windows
+strip .\build-windows\hax.exe .\build-windows\HaxPortable.exe
 .\build-windows\hax.exe --version
 ```
 
-The same [build script](scripts/build_windows.py) cross-compiles from Linux. On Debian or
-Ubuntu with Python 3.12+, install
+To cross-compile from Debian or Ubuntu, install
 `gcc-mingw-w64-x86-64-posix meson ninja-build cmake pkg-config` and run
-`python3 scripts/build_windows.py`. The script downloads and verifies the sources of libcurl and
-jansson and links both into `build-windows/hax.exe`.
+[`scripts/build_windows.sh`](scripts/build_windows.sh). Both builds verify the downloaded sources
+of libcurl and jansson and link both libraries into `hax.exe` and `HaxPortable.exe` in
+`build-windows`.
 
 The Windows port is experimental. It keeps past sessions until you delete them and supports
 PNG images and text on the clipboard. Unix job-control signals and Ctrl-Z suspension are unavailable.

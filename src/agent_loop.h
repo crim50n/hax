@@ -67,6 +67,9 @@ struct agent_loop_hooks {
      * turn seam with clean, fully paired history — no marker — so a later run can continue it
      * verbatim. */
     agent_signal_cb checkpoint;
+    /* Take an owned steering message just before the next provider request. NULL when
+     * none is waiting. The loop appends it after all outstanding tool results. */
+    char *(*take_steering)(void *user);
     /* Sees each tool call the loop records in history. */
     void (*tool_seen)(const struct item *call, void *user);
     /* Returns the owned result for `call` under `action`; image_input is the resolved

@@ -173,18 +173,22 @@ static void invoke_paste_hook(struct input *in)
 
 /* Buffer the complete body for filtering. macOS uses an empty body when the clipboard
  * contains an image, so defer that case to the paste hook. */
-static void handle_bracketed_paste(struct input *in)
+char *input_read_paste(void)
 {
     struct buf body;
     buf_init(&body);
     read_bracketed_paste(append_paste_body, &body);
-    if (body.len == 0) {
-        buf_free(&body);
+    return buf_steal(&body);
+}
+
+static void handle_bracketed_paste(struct input *in)
+{
+    char *body = input_read_paste();
+    if (!*body)
         invoke_paste_hook(in);
-        return;
-    }
-    input_core_commit_paste(in, body.data, body.len);
-    buf_free(&body);
+    else
+        input_core_commit_paste(in, body, strlen(body));
+    free(body);
 }
 
 /* ---------------- escape sequence dispatch ---------------- */
@@ -246,12 +250,58 @@ static void apply_action(struct input *in, enum input_action a)
         input_core_insert(in, "\n", 1);
         return;
     case INPUT_ACTION_PASTE_BEGIN:
-        handle_bracketed_paste(in);
-        return;
     case INPUT_ACTION_FOCUS_IN:
     case INPUT_ACTION_FOCUS_OUT:
-        return; /* consumed by record_focus_report() before dispatch */
+        return; /* handled before dispatch */
     }
+}
+
+int input_edit_key(struct input *in, unsigned char key, enum input_action action)
+{
+    switch (key) {
+    case INPUT_KEY_CTRL('A'):
+        in->cursor = input_core_line_start(in);
+        break;
+    case INPUT_KEY_CTRL('B'):
+        input_core_move_left(in);
+        break;
+    case INPUT_KEY_CTRL('E'):
+        in->cursor = input_core_line_end(in);
+        break;
+    case INPUT_KEY_CTRL('F'):
+        input_core_move_right(in);
+        break;
+    case INPUT_KEY_CTRL('H'):
+    case 0x7f:
+        input_core_delete_back(in);
+        break;
+    case '\n':
+        input_core_insert(in, "\n", 1);
+        break;
+    case INPUT_KEY_CTRL('K'):
+        input_core_kill_to_eol(in);
+        break;
+    case INPUT_KEY_CTRL('N'):
+        input_core_history_next(in);
+        break;
+    case INPUT_KEY_CTRL('P'):
+        input_core_history_prev(in);
+        break;
+    case INPUT_KEY_CTRL('U'):
+        input_core_kill_to_bol(in);
+        break;
+    case INPUT_KEY_CTRL('W'):
+        input_core_kill_word_back(in);
+        break;
+    case 0x1b:
+        if (action == INPUT_ACTION_PASTE_BEGIN)
+            return 0;
+        apply_action(in, action);
+        break;
+    default:
+        return 0;
+    }
+    return 1;
 }
 
 /* Focus reports are terminal state, not keys: they must leave editing state untouched. */
@@ -1317,13 +1367,11 @@ char *input_readline(struct input *in, const char *prompt)
             in->last_key_was_tab = 0;
         clear_candidates(in);
 
+        if (input_edit_key(in, c, escape_action)) {
+            paint(in);
+            continue;
+        }
         switch (c) {
-        case 0x01: /* Ctrl-A */
-            in->cursor = input_core_line_start(in);
-            break;
-        case 0x02: /* Ctrl-B */
-            input_core_move_left(in);
-            break;
         case 0x03: /* Ctrl-C — clear the buffer; twice on empty quits */
             if (in->len > 0) {
                 /* Keep the discarded draft recallable via Up, in memory only. */
@@ -1345,27 +1393,11 @@ char *input_readline(struct input *in, const char *prompt)
                 input_core_delete_fwd(in);
             }
             break;
-        case 0x05: /* Ctrl-E */
-            in->cursor = input_core_line_end(in);
-            break;
-        case 0x06: /* Ctrl-F */
-            input_core_move_right(in);
-            break;
         case 0x07: /* Ctrl-G — open $EDITOR, replace buffer, keep editing */
             open_editor(in);
             break;
-        case 0x08: /* Ctrl-H */
-        case 0x7f: /* DEL / backspace */
-            input_core_delete_back(in);
-            break;
         case 0x09: /* Tab */
             complete_at_cursor(in);
-            break;
-        case 0x0a: /* LF — Shift+Enter inserts a newline */
-            input_core_insert(in, "\n", 1);
-            break;
-        case 0x0b: /* Ctrl-K */
-            input_core_kill_to_eol(in);
             break;
         case 0x0c: /* Ctrl-L — clear screen + repaint */
             fputs(ANSI_ERASE_SCREEN ANSI_CURSOR_HOME, stdout);
@@ -1374,24 +1406,12 @@ char *input_readline(struct input *in, const char *prompt)
         case 0x0d: /* CR — Enter */
             submit = input_core_submit_ready(in);
             break;
-        case 0x0e: /* Ctrl-N */
-            input_core_history_next(in);
-            break;
-        case 0x10: /* Ctrl-P */
-            input_core_history_prev(in);
-            break;
         case 0x12: /* Ctrl-R — incremental reverse history search */
             if (search_history(in) == HISTORY_SEARCH_SUBMIT)
                 submit = input_core_submit_ready(in);
             break;
-        case 0x15: /* Ctrl-U */
-            input_core_kill_to_bol(in);
-            break;
         case 0x16: /* Ctrl-V */
             invoke_paste_hook(in);
-            break;
-        case 0x17: /* Ctrl-W */
-            input_core_kill_word_back(in);
             break;
 #ifdef SIGTSTP
         case 0x1a: /* Ctrl-Z; raw mode disables the tty's ISIG handling. */
@@ -1402,8 +1422,8 @@ char *input_readline(struct input *in, const char *prompt)
             refresh_terminal_size(in);
             break;
 #endif
-        case 0x1b: /* ESC — decoded above */
-            apply_action(in, escape_action);
+        case 0x1b: /* Only a bracketed paste needs more input. */
+            handle_bracketed_paste(in);
             break;
         default:
             if (c >= 0x20) {

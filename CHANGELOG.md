@@ -7,6 +7,23 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ## [Unreleased]
 
+## [0.7.0+x2] - 2026-12-17
+
+### Added
+
+- Type while hax works. Enter steers the next model request, Ctrl-X then Enter queues a separate
+  task, and Ctrl-X then Q lets you review, edit or remove queued prompts.
+- `hax --md [FILE]` prints Markdown formatted on a terminal, as the REPL does, and unchanged when
+  piped, so tools can pass their Markdown output through it. `--md=always` formats piped output
+  too, as for `less -R`.
+- `HaxPortable.exe` keeps Windows settings, logins, conversations and cache in a `Data` folder
+  beside the executable. Move the folder together with the executable to take them with you.
+
+### Changed
+
+- Cross-compile for Windows on Linux with `scripts/build_windows.sh`. On Windows, build directly
+  with CMake and Meson from PowerShell. These replace `scripts/build_windows.py`.
+
 ## [0.7.0+x1] - 2026-12-16
 
 ### Added

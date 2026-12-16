@@ -267,6 +267,16 @@ static void loop_run_active(const struct agent_loop_params *params,
          * header. Providers ignore boundaries, so the request built before it is unaffected. */
         int owes_boundary = turn_n > 0 || params->continued || recovered;
 
+        if (hooks->take_steering) {
+            char *text;
+            while ((text = hooks->take_steering(hooks->user))) {
+                agent_session_add_user(session, text);
+                free(text);
+                owes_boundary = 0;
+                loop_flush(params);
+            }
+        }
+
         /* Deliver finished-task notes before building this turn's request, so the model hears
          * about completions at the earliest seam: between tool batches mid-turn, and with the
          * user's next prompt at the start of a run. */

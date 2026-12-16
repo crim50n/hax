@@ -8,6 +8,9 @@
 
 struct item;
 
+/* Render a committed user prompt with no active footer. */
+void history_render_user(struct render_ctx *render, const char *text);
+
 enum history_detail {
     /* Collapse every tool call to a breadcrumb and omit its result. */
     HISTORY_BRIEF,

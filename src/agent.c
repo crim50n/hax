@@ -34,6 +34,7 @@
 #include "render/disp.h"
 #include "render/footer.h"
 #include "render/markdown.h"
+#include "render/md_print.h"
 #include "render/render_ctx.h"
 #include "system/clock.h"
 #ifdef _WIN32
@@ -41,9 +42,11 @@
 #endif
 #include "system/fs.h"
 #include "system/locale.h"
+#include "system/os.h"
 #include "system/spawn.h"
 #include "system/tempfiles.h"
 #include "terminal/ansi.h"
+#include "terminal/inbox.h"
 #include "terminal/input.h"
 #include "terminal/input_core.h"
 #include "terminal/interrupt.h"
@@ -77,14 +80,6 @@ static void md_emit_to_disp(const char *bytes, size_t byte_count, int is_raw, vo
         disp_write(disp, bytes, byte_count);
 }
 
-static int markdown_enabled(void)
-{
-    /* Cursor-addressed Markdown must never leak into piped output. */
-    if (!isatty(fileno(stdout)))
-        return 0;
-    return config_bool("markdown");
-}
-
 static int reasoning_visible(void)
 {
     return config_bool("show_reasoning");
@@ -100,7 +95,7 @@ void agent_display_refresh(struct agent_state *state)
         md_free(render->md);
         render->md = NULL;
     }
-    if (markdown_enabled())
+    if (md_stdout_formatted())
         render->md = md_new(md_emit_to_disp, &render->disp, md_cols());
 }
 
@@ -381,7 +376,7 @@ static void show_history_cb(void *user)
         return;
 #endif
     render.disp.sink = memory_stream;
-    if (markdown_enabled())
+    if (md_stdout_formatted())
         render.md = md_new(md_emit_to_disp, &render.disp, md_cols());
 
     banner_identity(memory_stream, state->provider, session);
@@ -972,6 +967,18 @@ static int repl_loop_on_event(const struct stream_event *event, void *user)
     return render_on_event(event, state->render);
 }
 
+static char *repl_take_steering(void *user)
+{
+    struct agent_state *state = user;
+    char *text = inbox_take(state->inbox, 0);
+    if (text) {
+        render_finish(state->render);
+        history_render_user(state->render, text);
+        input_history_add(state->input, text);
+    }
+    return text;
+}
+
 static void repl_loop_turn_begin(void *user)
 {
     struct agent_state *state = user;
@@ -1140,7 +1147,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
     render.footer = footer_new("working...");
     footer_attach(render.footer, &render.disp);
     footer_set_label_override(render.footer, pause_label, NULL);
-    render.md = markdown_enabled() ? md_new(md_emit_to_disp, &render.disp, md_cols()) : NULL;
+    render.md = md_stdout_formatted() ? md_new(md_emit_to_disp, &render.disp, md_cols()) : NULL;
     /* Transcript logging is optional; its API is NULL-safe. */
     struct transcript_log *transcript =
         transcript_log_open(session.system_prompt, session.tools, session.n_tools);
@@ -1173,6 +1180,9 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
                              session.model_label, session.effort, config_str("preset"));
     }
     struct input *input = input_new();
+    state.input = input;
+    state.inbox = inbox_new(slash_is_command);
+    footer_set_inbox(render.footer, state.inbox);
     /* Prompt recall is scoped like sessions and remains readable when recording is disabled. */
     char *cwd = getcwd(NULL, 0);
     char *history_path = session_prompt_history_path(cwd);
@@ -1197,17 +1207,28 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
     notify_status(NOTIFY_STATE_IDLE);
 
     char prompt_buffer[64];
+    char *next_prompt = NULL;
 
     for (;;) {
         disp_block_separator(&render.disp);
         /* Only a resumable turn gives an empty send a meaning; otherwise
          * the editor keeps swallowing bare Enter. */
         input_set_empty_submit(input, resume_placeholder(state.resume_reason));
-        cursor_show();
-        /* Rebuilt each iteration so a runtime theme change (/config theme …)
-         * recolors the prompt instead of keeping the startup theme's bytes. */
-        char *line = input_readline(input, build_prompt(prompt_buffer, sizeof(prompt_buffer)));
-        cursor_hide();
+        char *line = next_prompt;
+        next_prompt = NULL;
+        if (line) {
+            history_render_user(&render, line);
+        } else {
+            size_t unsent = inbox_restore(state.inbox, input);
+            if (unsent) {
+                ui_note("%zu unsent — recall with Up", unsent);
+                disp_sync_external_line(&render.disp);
+            }
+            cursor_show();
+            /* A runtime theme change recolors the next prompt. */
+            line = input_readline(input, build_prompt(prompt_buffer, sizeof(prompt_buffer)));
+            cursor_hide();
+        }
         if (!line)
             break;
         /* Empty input continues only resumable turns. */
@@ -1275,7 +1296,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
 
         /* Clear stale editor interrupts before arming first-Esc pause and second-Esc abort. */
         interrupt_clear_requests();
-        interrupt_arm();
+        interrupt_arm_prompt(state.inbox);
 
         int continued = 0;
         /* Boundaries precede fresh prompts. An empty send asks the recorded tail how to
@@ -1342,6 +1363,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
                     .poll = repl_poll,
                     .turn_begin = repl_loop_turn_begin,
                     .checkpoint = repl_checkpoint,
+                    .take_steering = repl_take_steering,
                     .tool_call = repl_loop_tool_call,
                     .compact = repl_loop_compact,
                     .task_note = repl_loop_task_note,
@@ -1371,9 +1393,11 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
         if (!user_turn_errored)
             display_stats_line(&render, current_provider, &session, user_turn_ms, 0);
 
-        notify_user_turn_end(&loop_result, &session, user_turn_from);
-        /* Only now: the watcher records the focus changes notify_user_turn_end() decides on. */
         interrupt_disarm();
+        if (loop_result.outcome == AGENT_LOOP_COMPLETE && !interrupt_pause_requested())
+            next_prompt = inbox_take(state.inbox, 1);
+        if (!next_prompt)
+            notify_user_turn_end(&loop_result, &session, user_turn_from);
         agent_loop_result_destroy(&loop_result);
     }
 
@@ -1382,11 +1406,12 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
 
     const char *resume_hint = session_log_resume_hint(state.session_log);
     if (resume_hint)
-        ui_note("resume with: hax --resume=%s", resume_hint);
+        ui_note("resume with: %s --resume=%s", os_hax_command(), resume_hint);
 
     *provider_io = current_provider;
 
     footer_free(render.footer);
+    inbox_free(state.inbox);
     input_free(input);
     if (render.md)
         md_free(render.md);

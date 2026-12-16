@@ -15,6 +15,7 @@
 
 #include "terminal/ansi.h"
 #include "terminal/focus.h"
+#include "terminal/inbox.h"
 
 #define ESCAPE_TIMEOUT_MS       50
 #define ESCAPE_POLL_INTERVAL_MS 5
@@ -24,6 +25,7 @@ struct interrupt_watcher {
     pthread_mutex_t mutex;
     pthread_cond_t state_changed;
     int armed;
+    struct inbox *inbox;
     int idle;
     int wake_read_fd;
     int wake_write_fd;
@@ -107,8 +109,13 @@ static int enter_raw_mode(void)
         return 0;
 
     struct termios raw = watcher.saved_termios;
-    /* ISIG remains enabled so Ctrl-C continues to raise SIGINT. */
+    /* Keep ISIG for job control, but let the working editor handle Ctrl-C itself. */
     raw.c_lflag &= (tcflag_t) ~(ICANON | ECHO);
+    if (watcher.inbox) {
+        raw.c_iflag &= (tcflag_t) ~(ICRNL | IXON);
+        raw.c_lflag &= (tcflag_t)~IEXTEN;
+        raw.c_cc[VINTR] = _POSIX_VDISABLE;
+    }
     raw.c_cc[VMIN] = 0;
     raw.c_cc[VTIME] = 0;
 
@@ -248,7 +255,8 @@ static void watch_armed_input(void)
         if (!watcher_is_armed())
             return;
         unsigned char bytes[64];
-        ssize_t bytes_read = read(STDIN_FILENO, bytes, sizeof(bytes));
+        /* The editor reads a key's trailing bytes directly, including pasted bodies. */
+        ssize_t bytes_read = read(STDIN_FILENO, bytes, watcher.inbox ? 1 : sizeof(bytes));
         if (bytes_read < 0) {
             if (errno == EINTR)
                 continue;
@@ -258,6 +266,16 @@ static void watch_armed_input(void)
         if (bytes_read == 0) {
             wait_until_disarmed();
             return;
+        }
+        if (watcher.inbox) {
+            atomic_store(&watcher.escape_pending, bytes[0] == 0x1b);
+            enum inbox_signal signal = inbox_read_key(watcher.inbox, bytes[0]);
+            if (signal != INBOX_NONE)
+                latch_pause_or_abort();
+            if (signal == INBOX_ABORT)
+                atomic_store(&watcher.abort_requested, 1);
+            atomic_store(&watcher.escape_pending, 0);
+            continue;
         }
         for (ssize_t i = 0; i < bytes_read; i++)
             handle_input_event(interrupt_classifier_feed(&classifier, bytes[i]));
@@ -477,19 +495,29 @@ static void wake_watcher(void)
 
 void interrupt_arm(void)
 {
+    interrupt_arm_prompt(NULL);
+}
+
+void interrupt_arm_prompt(struct inbox *box)
+{
     if (!watcher.started)
         return;
 
     pthread_mutex_lock(&watcher.mutex);
     int armed_now = 0;
+    if (!watcher.armed)
+        watcher.inbox = box;
     if (!watcher.armed && enter_raw_mode() == 0) {
         watcher.armed = 1;
         armed_now = 1;
         pthread_cond_broadcast(&watcher.state_changed);
     }
     pthread_mutex_unlock(&watcher.mutex);
-    if (armed_now)
+    if (armed_now) {
+        if (box)
+            fputs(ANSI_BRACKETED_PASTE_ENABLE, stdout);
         focus_reporting_enable();
+    }
 }
 
 void interrupt_disarm(void)
@@ -505,8 +533,9 @@ void interrupt_disarm(void)
     if (!was_armed)
         return;
 
-    /* Before leaving raw mode, so reports sent until the terminal applies this land in input the
-     * flush below discards instead of being echoed. */
+    /* Stop reports before restoring echo. The editor keeps typeahead across turn boundaries. */
+    if (watcher.inbox)
+        fputs(ANSI_BRACKETED_PASTE_DISABLE, stdout);
     focus_reporting_disable();
     wake_watcher();
 
@@ -517,7 +546,9 @@ void interrupt_disarm(void)
     leave_raw_mode();
     pthread_mutex_unlock(&watcher.mutex);
 
-    tcflush(STDIN_FILENO, TCIFLUSH);
+    if (!watcher.inbox)
+        tcflush(STDIN_FILENO, TCIFLUSH);
+    watcher.inbox = NULL;
 }
 
 int interrupt_pause_requested(void)

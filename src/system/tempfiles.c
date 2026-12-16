@@ -100,6 +100,10 @@ static int name_fragment_is_valid(const char *fragment)
 static const char *ensure_temp_dir(void)
 {
     const char *tmpdir = getenv("TMPDIR");
+#ifdef _WIN32
+    if (win_portable_dir())
+        tmpdir = win_portable_dir();
+#endif
     if (!tmpdir || !*tmpdir || !string_is_valid_utf8(tmpdir))
         tmpdir = "/tmp";
     if (active_dir && strcmp(active_tmpdir, tmpdir) == 0)

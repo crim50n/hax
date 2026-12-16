@@ -29,8 +29,12 @@ void interrupt_install_request_signal_handlers(void);
  * requests left by an earlier cycle. */
 void interrupt_arm(void);
 
-/* Stop detection, wait until the watcher no longer owns stdin, restore terminal mode, and discard
- * input received while armed. Disarming is idempotent. */
+/* While the REPL is working, route editing keys to the borrowed inbox until disarm. */
+struct inbox;
+void interrupt_arm_prompt(struct inbox *box);
+
+/* Stop detection, wait until the watcher no longer owns stdin and restore terminal mode.
+ * Only the prompt watch retains typeahead. Disarming is idempotent. */
 void interrupt_disarm(void);
 
 /* Requests remain latched until interrupt_clear_requests(). Abort implies pause. These queries are

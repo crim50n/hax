@@ -1,5 +1,5 @@
 project('hax', 'c',
-    version: '0.7.0+x1',
+    version: '0.7.0+x2',
     license: 'MIT',
     default_options: [
         'c_std=c11',
@@ -105,6 +105,7 @@ sources = files(
     'src/file_mention.c',
     'src/history.c',
     'src/item.c',
+    'src/md_cli.c',
     'src/model_meta.c',
     'src/model_sort.c',
     'src/oneshot.c',
@@ -158,6 +159,7 @@ sources = files(
     'src/render/markdown_scan.c',
     'src/render/markdown_table.c',
     'src/render/markdown_wrap.c',
+    'src/render/md_print.c',
     'src/render/progress.c',
     'src/render/render_ctx.c',
     'src/render/spinner.c',
@@ -174,6 +176,7 @@ sources = files(
 
     'src/terminal/escape.c',
     'src/terminal/focus.c',
+    'src/terminal/inbox.c',
     'src/terminal/input.c',
     'src/terminal/input_core.c',
     'src/terminal/live_region.c',
@@ -304,6 +307,13 @@ hax_exe = executable('hax',
 )
 
 if windows
+    # Only the entry point selects storage. Both executables link the same application code.
+    executable('HaxPortable',
+        'src/main.c',
+        resources,
+        c_args: ['-DHAX_PORTABLE'],
+        dependencies: [hax_dep],
+    )
     # The Unix test harness and man-page installation require a POSIX host.
     subdir_done()
 endif

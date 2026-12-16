@@ -192,6 +192,48 @@ static void test_parse_usage_takes_only_provider_selection(void)
     EXPECT(cli_parse(3, with_prompt, &options) == CLI_PARSE_ERROR);
 }
 
+static void test_parse_md_takes_one_file_and_no_other_option(void)
+{
+    EXPECT(config_load("{\"presets\": {\"notes\": {\"provider\": \"test\"}}}") == 0);
+    struct cli_options options;
+
+    char *from_stdin[] = {"hax", "--md", NULL};
+    EXPECT(cli_parse(2, from_stdin, &options) == CLI_PARSE_OK);
+    EXPECT(options.md == CLI_MD_AUTO);
+    EXPECT(options.md_path == NULL);
+
+    char *auto_mode[] = {"hax", "--md=auto", NULL};
+    EXPECT(cli_parse(2, auto_mode, &options) == CLI_PARSE_OK);
+    EXPECT(options.md == CLI_MD_AUTO);
+    char *always[] = {"hax", "--md=always", "README.md", NULL};
+    EXPECT(cli_parse(3, always, &options) == CLI_PARSE_OK);
+    EXPECT(options.md == CLI_MD_ALWAYS);
+    EXPECT_STR_EQ(options.md_path, "README.md");
+    char *unknown_mode[] = {"hax", "--md=never", NULL};
+    EXPECT(cli_parse(2, unknown_mode, &options) == CLI_PARSE_ERROR);
+
+    char *from_file[] = {"hax", "--md", "README.md", NULL};
+    EXPECT(cli_parse(3, from_file, &options) == CLI_PARSE_OK);
+    EXPECT_STR_EQ(options.md_path, "README.md");
+
+    /* With --md the first word is the file, even one named like a preset. */
+    char *preset_name[] = {"hax", "notes", "--md", NULL};
+    EXPECT(cli_parse(3, preset_name, &options) == CLI_PARSE_OK);
+    EXPECT_STR_EQ(options.md_path, "notes");
+    EXPECT(options.selection.preset == NULL);
+
+    char *two_files[] = {"hax", "--md", "a.md", "b.md", NULL};
+    EXPECT(cli_parse(4, two_files, &options) == CLI_PARSE_ERROR);
+    char *preset_and_file[] = {"hax", "notes", "--md", "a.md", NULL};
+    EXPECT(cli_parse(4, preset_and_file, &options) == CLI_PARSE_ERROR);
+    char *with_print[] = {"hax", "--md", "-p", NULL};
+    EXPECT(cli_parse(3, with_print, &options) == CLI_PARSE_ERROR);
+    char *with_preset[] = {"hax", "--md", "--preset=notes", NULL};
+    EXPECT(cli_parse(3, with_preset, &options) == CLI_PARSE_ERROR);
+    char *with_usage[] = {"hax", "--md", "--usage", NULL};
+    EXPECT(cli_parse(3, with_usage, &options) == CLI_PARSE_ERROR);
+}
+
 struct flag_call {
     const char *flag;
     enum cli_parse_result result;
@@ -529,6 +571,7 @@ int main(void)
     test_parse_leading_preset();
     test_parse_json_implies_print();
     test_parse_usage_takes_only_provider_selection();
+    test_parse_md_takes_one_file_and_no_other_option();
     test_parse_version_prints_and_exits();
     test_help_wraps_to_display_width();
     test_read_prompt_from_input();

@@ -10,6 +10,7 @@
 #include "cli.h"
 #include "config.h"
 #include "diag.h"
+#include "md_cli.h"
 #include "oneshot.h"
 #include "provider.h"
 #include "select.h"
@@ -150,14 +151,21 @@ static int apply_run_selection(const struct cli_options *options)
     return 0;
 }
 
-static void initialize_config(void)
+static int initialize_config(void)
 {
     locale_init_utf8();
 
     /* Config-load diagnostics can honor terminal color, but not a theme in an unreadable file. */
     theme_set("auto");
+#ifdef HAX_PORTABLE
+    if (win_portable_init() < 0) {
+        hax_err("cannot prepare the portable Data directory next to the executable");
+        return -1;
+    }
+#endif
     config_init();
     theme_init();
+    return 0;
 }
 
 static int report_usage(const struct cli_options *options)
@@ -197,7 +205,8 @@ int main(int argc, char **argv)
             return status;
     }
 #endif
-    initialize_config();
+    if (initialize_config() < 0)
+        return 1;
 
     int result = 1;
     char *prompt = NULL;
@@ -210,8 +219,14 @@ int main(int argc, char **argv)
         result = 0;
         goto cleanup_config;
     }
+    if (parse_result == CLI_PARSE_ERROR)
+        goto cleanup_config;
+    if (options.md != CLI_MD_OFF) {
+        result = md_cli_run(options.md_path, options.md == CLI_MD_ALWAYS);
+        goto cleanup_config;
+    }
     /* A usage report spawns nothing, so the recursion cap does not apply. */
-    if (parse_result == CLI_PARSE_ERROR || (!options.usage && cli_check_subagent_depth() != 0))
+    if (!options.usage && cli_check_subagent_depth() != 0)
         goto cleanup_config;
     if (cli_read_prompt(&options, argc, argv, STDIN_FILENO, isatty(STDIN_FILENO),
                         CLI_INPUT_GRACE_MS, &prompt) != 0)

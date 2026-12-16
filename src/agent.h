@@ -54,6 +54,8 @@ struct agent_state {
     struct transcript_log *transcript;
     struct session_log *session_log; /* NULL when session recording is disabled or unavailable */
     struct render_ctx *render;
+    struct inbox *inbox;
+    struct input *input;
     char *pending_recall;  /* owned prompt to add to editor recall after a slash command */
     char *pending_preseed; /* owned text to seed into the next prompt */
     enum agent_resume_reason resume_reason;

@@ -391,6 +391,12 @@ static void append_skills(struct buf *prompt)
      * cannot move it ahead of hax's XDG skill root. */
     collect_project_skills(&skills, shared_root);
 
+#ifdef _WIN32
+    if (win_portable_dir()) {
+        free(shared_root);
+        shared_root = NULL;
+    }
+#endif
     char *hax_root = xdg_hax_config_path("skills");
     if (hax_root) {
         collect_skills(&skills, hax_root);
@@ -428,26 +434,26 @@ static void append_skills(struct buf *prompt)
 static const char SUBAGENTS_PROMPT[] =
     "# Subagents\n"
     "\n"
-    "`hax -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
+    "`%s -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
     "context in this directory and prints its final answer to stdout. Delegate to subagents only "
     "when the user asks for it. The child inherits this session's provider, model, and effort "
     "unless `--preset <name>` selects a preset from the user's config. For concurrent work, launch "
     "subagents with `background: true` and collect answers with task_wait; a synchronous call "
     "is simpler when you would otherwise wait immediately. The child prints its session id to "
-    "stderr at startup; follow up on a finished (or killed) run with `hax --resume=<id> -p "
+    "stderr at startup; follow up on a finished (or killed) run with `%s --resume=<id> -p "
     "\"<follow-up>\"`.\n";
 
 /* Task-less variant: synchronous calls need a wide timeout to survive a slow child. */
 static const char SUBAGENTS_PROMPT_NO_TASKS[] =
     "# Subagents\n"
     "\n"
-    "`hax -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
+    "`%s -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
     "context in this directory and prints its final answer to stdout. Delegate to subagents only "
     "when the user asks for it. The child inherits this session's provider, model, and effort "
     "unless `--preset <name>` selects a preset from the user's config. Subagents are slow: pass a "
     "generous timeout_seconds (e.g. 1800). The child prints its "
     "session id to stderr at startup; follow up on a finished (or timed-out) run with "
-    "`hax --resume=<id> -p \"<follow-up>\"`.\n";
+    "`%s --resume=<id> -p \"<follow-up>\"`.\n";
 
 /* What no single tool description carries: the working loop, the notification contract, and
  * the process-bound lifetime of background tasks. */
@@ -528,7 +534,11 @@ static void append_subagents(struct buf *prompt, int tasks_enabled)
 {
     if (prompt->len > 0)
         buf_append_str(prompt, "\n");
-    buf_append_str(prompt, tasks_enabled ? SUBAGENTS_PROMPT : SUBAGENTS_PROMPT_NO_TASKS);
+    const char *command = os_hax_command();
+    char *instructions =
+        xasprintf(tasks_enabled ? SUBAGENTS_PROMPT : SUBAGENTS_PROMPT_NO_TASKS, command, command);
+    buf_append_str(prompt, instructions);
+    free(instructions);
     append_subagent_presets(prompt);
 }
 

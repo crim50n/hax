@@ -4,6 +4,7 @@
 
 #include "system/bg_job.h"
 #include "terminal/focus.h"
+#include "terminal/inbox.h"
 #include "terminal/interrupt.h"
 #include "terminal/raw.h"
 #include "terminal/width.h"
@@ -17,6 +18,7 @@ static int interactive;
 static atomic_int requests;
 static void (*fatal_hook)(void);
 static struct bg_job *watcher;
+static struct inbox *active_inbox;
 static struct {
     char bytes[16];
     size_t pos, len;
@@ -219,9 +221,23 @@ void interrupt_set_stop_hooks(void (*stopping)(void), void (*resumed)(void))
  * ambiguity window or timeout classifier while a provider is streaming. */
 static void watch_escape(struct bg_job *job, void *arg)
 {
-    (void)arg;
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     while (!bg_job_cancel_requested(job)) {
+        if (arg) {
+            unsigned char key;
+            int ready = raw_read(&key, 15);
+            if (ready < 0)
+                return;
+            if (ready) {
+                enum inbox_signal signal =
+                    key == 0x1b && pending.len == 1 ? inbox_escape(arg) : inbox_read_key(arg, key);
+                if (signal == INBOX_PAUSE)
+                    atomic_fetch_add(&requests, 1);
+                if (signal == INBOX_ABORT)
+                    atomic_store(&requests, 2);
+            }
+            continue;
+        }
         if (WaitForSingleObject(in, 15) != WAIT_OBJECT_0)
             continue;
         INPUT_RECORD event;
@@ -243,11 +259,18 @@ static struct raw_mode saved_mode;
 
 void interrupt_arm(void)
 {
+    interrupt_arm_prompt(NULL);
+}
+
+void interrupt_arm_prompt(struct inbox *box)
+{
     if (!interactive || watcher || raw_enable(&saved_mode) < 0)
         return;
-    watcher = bg_job_spawn(watch_escape, NULL);
+    watcher = bg_job_spawn(watch_escape, box);
     if (!watcher)
         raw_restore(&saved_mode);
+    else
+        active_inbox = box;
 }
 
 void interrupt_disarm(void)
@@ -257,8 +280,11 @@ void interrupt_disarm(void)
     bg_job_cancel(watcher);
     bg_job_join(watcher);
     watcher = NULL;
-    memset(&pending, 0, sizeof(pending));
-    FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+    if (!active_inbox) {
+        memset(&pending, 0, sizeof(pending));
+        FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+    }
+    active_inbox = NULL;
     raw_restore(&saved_mode);
 }
 

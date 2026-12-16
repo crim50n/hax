@@ -24,6 +24,10 @@ void footer_free(struct footer *footer);
  * and repaints below the output at disp_flush(). disp is borrowed until footer_free(). */
 void footer_attach(struct footer *footer, struct disp *disp);
 
+/* Borrow the REPL's pending prompts for previews while the footer is visible. */
+struct inbox;
+void footer_set_inbox(struct footer *footer, struct inbox *box);
+
 /* Rows from where disp's output ends down to the status row: the status row starts the next
  * block, one blank row below the output's last row. */
 int footer_status_gap(const struct disp *disp);

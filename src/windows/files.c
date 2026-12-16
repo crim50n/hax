@@ -30,6 +30,25 @@ int win_replace(const char *source, const char *destination)
     return -1;
 }
 
+/* The CRT reports zero for st_ino. Compare open handles so aliases and hard links match. */
+int win_same_file(int left_fd, int right_fd)
+{
+    HANDLE left = (HANDLE)_get_osfhandle(left_fd);
+    HANDLE right = (HANDLE)_get_osfhandle(right_fd);
+    if (GetFileType(left) != FILE_TYPE_DISK || GetFileType(right) != FILE_TYPE_DISK)
+        return 0;
+    FILE_ID_INFO a, b;
+    if (GetFileInformationByHandleEx(left, FileIdInfo, &a, sizeof(a)) &&
+        GetFileInformationByHandleEx(right, FileIdInfo, &b, sizeof(b)))
+        return a.VolumeSerialNumber == b.VolumeSerialNumber &&
+               !memcmp(&a.FileId, &b.FileId, sizeof(a.FileId));
+
+    BY_HANDLE_FILE_INFORMATION x, y;
+    return GetFileInformationByHandle(left, &x) && GetFileInformationByHandle(right, &y) &&
+           x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
+}
+
 int win_replace_project(const char *source, const char *destination, int existed)
 {
     /* Never fall back to overwriting an existing file without preserving its security. */
