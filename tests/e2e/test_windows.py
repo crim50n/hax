@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the standalone binary on Windows, where the tmux harness cannot run."""
 
+import csv
 import json
 import os
 import shutil
@@ -32,7 +33,7 @@ def main() -> None:
             "HAX_TRANSCRIPT": "transcript.txt",
         }
 
-        def run(*args: str, timeout: int = 30) -> str:
+        def run(*args: str, timeout: int = 45) -> str:
             result = subprocess.run(
                 [exe, *args],
                 cwd=work,
@@ -92,8 +93,8 @@ def main() -> None:
             encoding="utf-8",
             newline="\n",
         )
-        # This batch starts six PowerShell processes, including the runner's cold start.
-        assert run("-p", "test", timeout=120) == "finished"
+        # A Windows Server runner can take 20 seconds per PowerShell startup.
+        assert run("-p", "test", timeout=180) == "finished"
         transcript = (work / "transcript.txt").read_text(encoding="utf-8")
         assert "[powershell]" in transcript and "[bash]" not in transcript
         assert "`curl.exe`" in transcript
@@ -154,20 +155,13 @@ def main() -> None:
             "[IO.File]::WriteAllText('child.pid', $p.Id)`",
         )
         child = int((work / "child.pid").read_text())
-        subprocess.run(
-            [
-                system / "System32/WindowsPowerShell/v1.0/powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"if (Get-Process -Id {child} -ErrorAction Ignore) {{ exit 1 }}",
-            ],
-            cwd=work,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            check=True,
+        tasks = subprocess.check_output(
+            [system / "System32/tasklist.exe", "/fo", "csv", "/nh"],
             timeout=15,
         )
+        # Only the PID column is needed; image names and memory sizes use the OEM code page.
+        pids = {int(row[1]) for row in csv.reader(tasks.decode("oem").splitlines()) if row}
+        assert os.getpid() in pids and child not in pids, child
         pwsh = shutil.which("pwsh")
         if pwsh:
             env["HAX_POWERSHELL_PATH"] = pwsh
