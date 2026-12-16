@@ -2,6 +2,7 @@
 #include "model_meta.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,8 +17,8 @@
 
 struct model_meta {
     struct bg_job *probe_job;
-    char *probe_model;     /* owned; model the active probe targets, NULL for a listing alone */
-    long probe_started_ms; /* monotonic; anchors the shared model_meta_wait_ms budget */
+    char *probe_model;        /* owned; model the active probe targets, NULL for a listing alone */
+    int64_t probe_started_ms; /* monotonic; anchors the shared model_meta_wait_ms budget */
     struct model_info reported;
     char **listed_ids;            /* owned, NULL-terminated; NULL until a listing is seen */
     unsigned long ids_generation; /* bumped by model_meta_store_ids */
@@ -276,9 +277,9 @@ void model_meta_wait_ms(struct provider *provider, long timeout_ms, http_tick_cb
         return;
     /* The budget is anchored at probe start so stacked callers on one request path do not each
      * wait the full amount for a slow probe. */
-    long deadline_ms = provider->meta->probe_started_ms + timeout_ms;
+    int64_t deadline_ms = deadline_after(provider->meta->probe_started_ms, timeout_ms);
     for (;;) {
-        long remaining_ms = deadline_ms - monotonic_ms();
+        int64_t remaining_ms = deadline_ms - monotonic_ms();
         long slice_ms = remaining_ms < 20 ? remaining_ms : 20;
         if (bg_job_wait_ms(provider->meta->probe_job, slice_ms > 0 ? slice_ms : 0)) {
             join_probe(provider);

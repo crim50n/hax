@@ -17,6 +17,7 @@
 #include "system/path.h"
 #include "text/fmt.h"
 #include "text/utf8_sanitize.h"
+#include "tools/shell.h"
 
 /* Canonical keys, env bindings, defaults, and /config metadata. Row order is
  * user-visible. Runtime settings must be read live or refreshed after edits;
@@ -46,7 +47,7 @@ static const struct config_setting REGISTRY[] = {
     {.key = "no_subagents", .env_var = "HAX_NO_SUBAGENTS", .choices = CONFIG_CHOICES_BOOL,
      .description = "Skip the subagents section in the system prompt"},
     {.key = "no_tasks", .env_var = "HAX_NO_TASKS", .choices = CONFIG_CHOICES_BOOL,
-     .description = "Disable background tasks: bash timeouts kill instead of detaching, and the "
+     .description = "Disable background tasks: command timeouts kill instead of detaching, and the "
                     "task tools are not offered"},
 
     /* display */
@@ -115,8 +116,13 @@ static const struct config_setting REGISTRY[] = {
                     "providers (mock)",
      .choices = CONFIG_CHOICES_TRISTATE},
     {.key = "session_retention_days", .env_var = "HAX_SESSION_RETENTION_DAYS",
+#ifdef _WIN32
+     .default_value = "0",
+     .description = "Automatic session cleanup is unavailable on Windows",
+#else
      .default_value = "30",
      .description = "Delete sessions after this many inactive days; 0 disables pruning",
+#endif
      .kind = CONFIG_KIND_INT, .max = 36500},
     {.key = "transcript", .env_var = "HAX_TRANSCRIPT", .keep_empty = 1,
      .description = "Path to mirror the Ctrl-T transcript view; empty disables"},
@@ -130,23 +136,33 @@ static const struct config_setting REGISTRY[] = {
     {.key = "tool_output_cap", .env_var = "HAX_TOOL_OUTPUT_CAP", .default_value = "50k",
      .description = "Max bytes captured from a tool's output",
      .kind = CONFIG_KIND_SIZE, .editable = 1},
-    {.key = "bash.timeout", .env_var = "HAX_BASH_TIMEOUT", .default_value = "2m",
-     .description = "Default bash-tool command timeout: the command detaches into a background "
+    {.key = SHELL_TOOL_NAME ".timeout", .env_var = SHELL_ENV_PREFIX "TIMEOUT",
+     .default_value = "2m",
+     .description = "Default command timeout: the command detaches into a background "
                     "task (kills when tasks are disabled); 0 disables",
      .kind = CONFIG_KIND_DURATION, .editable = 1},
-    {.key = "bash.timeout_max", .env_var = "HAX_BASH_TIMEOUT_MAX", .default_value = "30m",
-     .description = "Ceiling on the model's per-call bash timeout; 0 disables",
+    {.key = SHELL_TOOL_NAME ".timeout_max", .env_var = SHELL_ENV_PREFIX "TIMEOUT_MAX",
+     .default_value = "30m",
+     .description = "Ceiling on the model's per-command timeout; 0 disables",
      .kind = CONFIG_KIND_DURATION, .editable = 1},
-    {.key = "bash.timeout_grace", .env_var = "HAX_BASH_TIMEOUT_GRACE", .default_value = "2s",
+#ifndef _WIN32
+    {.key = "bash.timeout_grace", .env_var = "HAX_BASH_TIMEOUT_GRACE",
+     .default_value = "2s",
      .description = "Grace window between SIGTERM and SIGKILL for bash commands; 0 skips",
      .kind = CONFIG_KIND_DURATION, .max = 300000, .editable = 1},
-    {.key = "bash.background_yield", .env_var = "HAX_BASH_BACKGROUND_YIELD",
+#endif
+    {.key = SHELL_TOOL_NAME ".background_yield", .env_var = SHELL_ENV_PREFIX "BACKGROUND_YIELD",
      .default_value = "5s",
-     .description = "Initial output window before an explicitly backgrounded bash command "
+     .description = "Initial output window before an explicitly backgrounded command "
                     "detaches into a task",
      .kind = CONFIG_KIND_DURATION, .editable = 1},
-    {.key = "bash.shell", .env_var = "HAX_BASH_SHELL",
+#ifdef _WIN32
+    {.key = SHELL_PATH_KEY, .env_var = "HAX_POWERSHELL_PATH",
+     .description = "PowerShell executable for commands (default: Windows PowerShell)"},
+#else
+    {.key = SHELL_PATH_KEY, .env_var = "HAX_BASH_SHELL",
      .description = "Shell for the bash tool, a $PATH name or path (default: bash, else sh)"},
+#endif
     {.key = "task.wait_timeout", .env_var = "HAX_TASK_WAIT_TIMEOUT", .default_value = "10m",
      .description = "Default task_wait timeout when the model omits one (kill waits default "
                     "to immediate)",
@@ -845,7 +861,7 @@ char *config_prompt_expand(const char *value, char **error)
     char *path;
     if (spec[0] == '~')
         path = path_expand_home(spec);
-    else if (spec[0] == '/')
+    else if (path_absolute(spec))
         path = xstrdup(spec);
     else
         path = xdg_hax_config_path(spec);

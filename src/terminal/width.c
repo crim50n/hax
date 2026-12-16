@@ -4,7 +4,9 @@
 #include <stddef.h>
 #include <strings.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include <sys/ioctl.h>
+#endif
 
 #include "buf.h"
 #include "config.h"
@@ -12,20 +14,28 @@
 #include "terminal/escape.h"
 #include "text/utf8.h"
 
+#ifndef _WIN32
+void terminal_size(int *columns, int *rows)
+{
+    struct winsize ws = {0};
+    int ok = ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0;
+    *columns = ok ? ws.ws_col : 0;
+    *rows = ok ? ws.ws_row : 0;
+}
+#endif
+
 int term_width(void)
 {
-    struct winsize ws;
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
-        return ws.ws_col;
-    return 100;
+    int columns, rows;
+    terminal_size(&columns, &rows);
+    return columns ? columns : 100;
 }
 
 int term_height(void)
 {
-    struct winsize ws;
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0)
-        return ws.ws_row;
-    return 24;
+    int columns, rows;
+    terminal_size(&columns, &rows);
+    return rows ? rows : 24;
 }
 
 int auto_display_width(int terminal_width)

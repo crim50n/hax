@@ -149,7 +149,7 @@ size_t utf8_prev(const char *bytes, size_t offset)
 /* Terminal format controls can hide or reorder content even when libc assigns them zero width.
  * Variation selectors remain available for emoji presentation, though substituting ZWJ can break
  * joined emoji sequences. */
-static int codepoint_requires_substitution(wchar_t codepoint)
+static int codepoint_requires_substitution(uint32_t codepoint)
 {
     if (codepoint == 0x00AD) /* soft hyphen */
         return 1;
@@ -189,6 +189,16 @@ int utf8_codepoint_cells(const char *bytes, size_t length, size_t offset, size_t
         return 0;
     }
 
+#ifdef _WIN32
+    /* A Windows wchar_t holds only one UTF-16 code unit. */
+    uint32_t codepoint;
+    size_t decoded_len = utf8_sequence_length((unsigned char)bytes[offset]);
+    if (decoded_len > length - offset ||
+        !utf8_decode_codepoint(bytes + offset, decoded_len, &codepoint)) {
+        *codepoint_len = 1;
+        return -1;
+    }
+#else
     wchar_t codepoint;
     mbstate_t state = {0};
     size_t decoded_len = mbrtowc(&codepoint, bytes + offset, length - offset, &state);
@@ -196,11 +206,16 @@ int utf8_codepoint_cells(const char *bytes, size_t length, size_t offset, size_t
         *codepoint_len = 1;
         return -1;
     }
+#endif
 
     *codepoint_len = decoded_len;
     if (codepoint_requires_substitution(codepoint))
         return -1;
+#ifdef _WIN32
+    return win_cell_width(codepoint);
+#else
     return wcwidth(codepoint);
+#endif
 }
 
 void utf8_cell_stream_reset(struct utf8_cell_stream *stream)

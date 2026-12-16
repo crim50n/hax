@@ -7,7 +7,7 @@
 # dispatches. During each delay the parked "working..." must stay visible; a
 # dispatch extends the cluster without the indicator disappearing first.
 #
-# The bash commands must stay exploration-classified (bash_command_is_exploration)
+# The commands must stay exploration-classified (shell_command_is_exploration)
 # or the call silently leaves the collapsed cluster path and tests the wrong
 # renderer.
 

@@ -7,8 +7,12 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ## [Unreleased]
 
+## [0.7.0+x1] - 2026-12-16
+
 ### Added
 
+- An experimental native Windows x64 build runs in Windows Terminal. Its `powershell` tool uses
+  Windows PowerShell by default and supports PowerShell 7. It needs no Bash or WSL.
 - Terminals that show program status (OSC 7501) now see whether hax is working, waiting for you,
   done, or failed, and can mark the tab that needs you. The new `program_status` setting turns this
   off.
@@ -312,7 +316,7 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ### Added
 
-- Installable via the `oleksandrchekhovskyi/hax` Homebrew tap. Each stable release points the
+- Installable via the upstream Homebrew tap. Each stable release points the
   formula at the published source tarball automatically.
 - `make install` and `make symlink` complete the from-source flow. `scripts/install_deps.sh`
   now defaults to the full desktop set (build deps plus `fzf`), takes `ci` for the bare set, and

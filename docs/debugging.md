@@ -61,7 +61,8 @@ HAX_PROVIDER=mock HAX_MOCK_SCRIPT=scripts/mock/demo.txt hax
 ```
 
 Without a script, it parses the latest user message heuristically. For example, typing
-``run `ls -la` `` can trigger a real `bash` tool call.
+``run `ls -la` `` can trigger a real `bash` tool call on Unix. On Windows, try
+``run `Get-ChildItem` `` to call `powershell`.
 
 With `HAX_MOCK_SCRIPT`, each provider `stream()` call consumes one scripted turn. Blank lines
 and lines whose first non-whitespace character is `#` are ignored. The directives are:

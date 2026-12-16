@@ -3,7 +3,9 @@
 
 #include <errno.h>
 #include <limits.h>
+#ifndef _WIN32
 #include <poll.h>
+#endif
 #include <stddef.h>
 #include <unistd.h>
 
@@ -84,6 +86,7 @@ error:
     return NULL;
 }
 
+#ifndef _WIN32
 int fd_wait_readable(int fd, int timeout_ms)
 {
     /* poll() skips negative descriptors rather than flagging them POLLNVAL. */
@@ -102,3 +105,4 @@ int fd_wait_readable(int fd, int timeout_ms)
     }
     return ready > 0 ? 1 : ready;
 }
+#endif

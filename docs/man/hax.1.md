@@ -56,4 +56,4 @@ Paths are shown for unset `XDG_*` variables.
 [hax-config(5)](../configuration.md), [hax-sessions(5)](../sessions.md),
 [hax-providers(7)](../providers.md)
 
-<https://github.com/OleksandrChekhovskyi/hax>
+<https://github.com/crim50n/hax>

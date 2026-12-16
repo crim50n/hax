@@ -75,7 +75,7 @@ struct tool {
 extern const struct tool TOOL_READ;
 extern const struct tool TOOL_EDIT;
 extern const struct tool TOOL_WRITE;
-extern const struct tool TOOL_BASH;
+extern const struct tool TOOL_SHELL;
 extern const struct tool TOOL_TASK_WAIT;
 
 #endif /* HAX_TOOL_H */

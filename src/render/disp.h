@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "printf_format.h"
 #include "terminal/escape.h"
 #include "terminal/sgr.h"
 #include "text/utf8.h"
@@ -87,8 +88,8 @@ void disp_write_ansi(struct disp *disp, const char *bytes);
 /* disp_write_ansi() for len bytes. Both track the SGR style they set. */
 void disp_write_raw(struct disp *disp, const char *bytes, size_t len);
 
-__attribute__((format(printf, 2, 3), nonnull(2))) void disp_printf(struct disp *disp,
-                                                                   const char *format, ...);
+__attribute__((format(HAX_PRINTF, 2, 3), nonnull(2))) void disp_printf(struct disp *disp,
+                                                                       const char *format, ...);
 
 /* End the previous block with exactly one blank line, collapsing pending line endings. */
 void disp_block_separator(struct disp *disp);

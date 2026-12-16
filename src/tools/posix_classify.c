@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: MIT */
-#include "tools/bash_classify.h"
-
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "buf.h"
+#include "tools/shell_classify.h"
 
 /* Formatting filters require an upstream producer; inert commands only print their arguments and
  * never decide the verdict; unknown commands, shell side effects, and recognized writer options
@@ -776,7 +775,7 @@ static int classify_segment_callback(const char *segment, const char *segment_en
     return 1;
 }
 
-int bash_command_is_exploration(const char *command)
+int shell_command_is_exploration(const char *command)
 {
     if (!command)
         return 0;

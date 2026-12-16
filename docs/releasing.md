@@ -1,36 +1,45 @@
 # Releasing
 
-Releases are tag-driven: pushing a `v*` tag runs `.github/workflows/release.yml`, which publishes
-a GitHub release with the source tarball, prebuilt Linux and macOS binaries, and a `SHA256SUMS`
-file, using the matching `CHANGELOG.md` section as notes.
+Pushing a `v*` tag runs the [release workflow](../.github/workflows/release.yml), which publishes
+a [GitHub release](../../../releases) with the source tarball, Linux, macOS and Windows binaries,
+and a `SHA256SUMS` file. The matching [changelog](../CHANGELOG.md) section supplies the notes.
 
-Versions follow [Semantic Versioning](https://semver.org/): `vMAJOR.MINOR.PATCH`, with
-`-rc.N` pre-release suffixes when a release candidate is warranted.
+Fork releases keep the upstream version and add `+xN` as [SemVer](https://semver.org/) build
+metadata. For example, `v0.7.0+x1` is the first extended build of `v0.7.0`. Increment `N` for
+each release on that base and restart at `1` when the upstream version changes.
 
 To cut a release:
 
-1. Retitle the `## [Unreleased]` section in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` and
-   set `version:` in `meson.build` to `X.Y.Z`. Start a fresh `## [Unreleased]` section on top.
-2. Commit (e.g. "Release v0.1.0") and push; wait for CI to go green.
+1. Retitle the `## [Unreleased]` section in `CHANGELOG.md` to `## [X.Y.Z+xN] - YYYY-MM-DD` and
+   set `version:` in `meson.build` to `X.Y.Z+xN`. Start a fresh `## [Unreleased]` section on top.
+2. Commit (e.g. "Release v0.7.0+x1") and push; wait for CI to go green.
 3. Tag and push the tag:
 
    ```sh
-   git tag -a vX.Y.Z -m "hax vX.Y.Z"
-   git push origin vX.Y.Z
+   git tag -a vX.Y.Z+xN -m "hax vX.Y.Z+xN"
+   git push origin vX.Y.Z+xN
    ```
 
 The tag push runs the full CI matrix and, in parallel, the release workflow: it fails early if
-the tag does not match the `meson.build` version, builds and tests every artifact, publishes the
-release, and finally bumps the downstream repositories below. Prerelease tags (`-rc.N`) are
-published as GitHub prereleases and skip those bumps, so `releases/latest` and everything
-downstream keep tracking the newest stable release.
+the tag does not match the `meson.build` version, builds and tests every artifact, then publishes
+the release. Prerelease tags (`-rc.N`) are published as GitHub prereleases.
+
+## Windows binaries
+
+CI builds `hax.exe` for Windows x64 on pushes and pull requests. To build it separately, run
+[Windows](../../../actions/workflows/windows.yml) from the Actions tab.
+Download `binary-windows-x86_64` from the run's artifacts.
+The build cross-compiles on Ubuntu and runs the executable on Windows with only System32 on `PATH`.
+
+For a `v*` tag, the release workflow runs the Windows build once, tests the executable from
+`hax-X.Y.Z+xN-windows-x86_64.zip`, and publishes that same archive with its checksum in `SHA256SUMS`.
 
 ## Version pins
 
 These versions are pinned in-tree and never move on their own. Check them before a release:
 
-- libcurl and jansson, bundled into the Linux and macOS binaries: `CURL_*` in
-  `scripts/build_linux.sh` and `JANSSON_*` in `scripts/build_macos.sh`. Bump when upstream has
+- libcurl and jansson: `CURL_*` in `scripts/build_linux.sh`, `JANSSON_*` in
+  `scripts/build_macos.sh`, and both downloads in `scripts/build_windows.py`. Bump when upstream has
   shipped security fixes, along with the checksum. Other Linux libraries come from Alpine's
   current packages.
 - The Codex CLI version in the `codex` provider's User-Agent (`src/providers/registry.c`). The
@@ -42,11 +51,8 @@ These versions are pinned in-tree and never move on their own. Check them before
 
 ## Downstream repositories
 
-hax is packaged in the Homebrew tap
-([homebrew-hax](https://github.com/OleksandrChekhovskyi/homebrew-hax)) and in the
-[AUR](https://aur.archlinux.org/packages/hax), and the
-[usehax.dev](https://github.com/OleksandrChekhovskyi/usehax.dev) website publishes its man pages.
-The workflow bumps each through a script that can also be run by hand:
+Forks skip the downstream jobs. These target the upstream Homebrew tap, AUR package and website
+manual and require separate credentials. Each script can also be run by hand:
 
 | Target | Script | Secret |
 | --- | --- | --- |

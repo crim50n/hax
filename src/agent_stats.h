@@ -3,6 +3,7 @@
 #define HAX_AGENT_STATS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "catalog.h"
 
@@ -46,7 +47,7 @@ struct agent_stats {
         const char *name; /* borrowed from the item; NULL marks a free slot */
         long count;
     } tools[AGENT_STATS_MAX_TOOLS];
-    long worked_ms;
+    int64_t worked_ms;
     long context_tokens; /* newest reported window use in the live context; -1 when unknown */
     struct agent_stats_totals total;                         /* everything this session paid for */
     struct agent_stats_model models[AGENT_STATS_MAX_MODELS]; /* in order of first use */
@@ -63,7 +64,7 @@ struct agent_stats {
  * line. Negative token/time values and nonpositive spend are omitted. Returns the number of
  * populated segments. */
 int agent_format_stats_segments(char segments[][AGENT_STATS_SEGMENT_LEN], long context_tokens,
-                                long context_limit, long elapsed_ms, double session_spend,
+                                long context_limit, int64_t elapsed_ms, double session_spend,
                                 int spend_estimated);
 
 /* Derive the accounting of a session from its items: the live conversation from `from_item` on

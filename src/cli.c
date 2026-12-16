@@ -28,7 +28,7 @@
 #include "text/fmt.h"
 #include "text/trim.h"
 #include "text/width.h"
-#include "tools/bash_env.h"
+#include "tools/shell_env.h"
 
 static const struct help_option {
     const char *flags;
@@ -332,6 +332,10 @@ static char *join_arguments(int count, char **arguments)
  * within the grace period, and then to EOF rather than truncated at a pause. */
 static int accompanying_input_arrives(int fd, int grace_ms)
 {
+#ifdef _WIN32
+    (void)grace_ms;
+    return _get_osfhandle(fd) != -1;
+#else
     int flags = fcntl(fd, F_GETFL);
     struct stat st;
     if (flags < 0 || (flags & O_ACCMODE) == O_WRONLY || fstat(fd, &st) != 0)
@@ -343,6 +347,7 @@ static int accompanying_input_arrives(int fd, int grace_ms)
         return 1;
     hax_warn("stdin had no input within %d ms; continuing without it", grace_ms);
     return 0;
+#endif
 }
 
 /* Take ownership of both parts, either of which may be NULL or empty. Piped text accompanying a

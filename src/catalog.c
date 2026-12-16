@@ -3,6 +3,7 @@
 
 #include <jansson.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -650,7 +651,7 @@ double catalog_price(const struct catalog_entry *entry, long input_tokens, long 
 struct fetch_state {
     int attempted; /* only the first catalog_prefetch call does work */
     struct bg_job *job;
-    long started_ms;
+    int64_t started_ms;
     _Atomic int done;
     long stale_days_unreported;
     int generation_at_start; /* a later cache generation means the stale snapshot is gone */
@@ -736,9 +737,9 @@ long catalog_stale_days(void)
     return stale_days;
 }
 
-static void wait_fetch(long budget_ms, http_tick_cb tick, void *tick_user)
+static void wait_fetch(int64_t budget_ms, http_tick_cb tick, void *tick_user)
 {
-    for (long waited_ms = 0; waited_ms < budget_ms && !atomic_load(&g_fetch.done);
+    for (int64_t waited_ms = 0; waited_ms < budget_ms && !atomic_load(&g_fetch.done);
          waited_ms += 20) {
         if (tick && tick(tick_user))
             return;

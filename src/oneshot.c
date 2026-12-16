@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <jansson.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,7 @@
 #include "terminal/ansi.h"
 #include "terminal/interrupt.h"
 #include "terminal/vt_resolve.h"
-#include "tools/bash_process.h"
+#include "tools/shell_process.h"
 
 /* 128 + SIGINT, the shell convention for an interrupted command. */
 #define ONESHOT_EXIT_INTERRUPTED 130
@@ -42,7 +43,7 @@ struct oneshot_state {
     /* Resumed history, live and undone, precedes this run's own records. */
     size_t run_from_item;
     size_t run_from_retired;
-    long started_ms;
+    int64_t started_ms;
     long context_tokens;
     int json;           /* stream conversation records as JSONL on stdout */
     int json_opened;    /* the opening session record has been streamed */
@@ -470,13 +471,15 @@ static int start_run(struct oneshot_state *state, const char *prompt,
      * graceful request handlers then cover the run from before its announcement to the end of
      * its provider work (end_graceful_window); startup waits poll their latch. */
     interrupt_install_fatal_signal_handlers();
-    interrupt_set_fatal_signal_hook(bash_shell_pgids_kill);
+    interrupt_set_fatal_signal_hook(shell_kill_all);
     interrupt_clear_requests();
     interrupt_install_request_signal_handlers();
     /* A vanished stdout consumer must surface as a checked write error, not as SIGPIPE death,
      * which would skip killing spawned process groups and task cleanup. Tool children reset
      * to the default disposition before exec. */
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
+#endif
 
     /* The banner goes out before the metadata wait, so a supervisor sees the session id
      * immediately; settle_selection() corrects the effort it announced. */
@@ -688,7 +691,9 @@ static int finish_run(struct oneshot_state *state, const struct agent_loop_resul
 static void end_graceful_window(void)
 {
     interrupt_install_fatal_signal_handlers();
+#ifdef SIGUSR1
     signal(SIGUSR1, SIG_IGN);
+#endif
 }
 
 int oneshot_run(struct provider *provider, const char *prompt, const struct hax_opts *options)

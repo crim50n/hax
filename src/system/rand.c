@@ -8,11 +8,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+/* bcrypt.h depends on the Win32 types above. */
+#include <bcrypt.h>
+#endif
 
 #include "diag.h"
 
 void random_bytes(void *out, size_t len)
 {
+#ifdef _WIN32
+    if (len > ULONG_MAX ||
+        BCryptGenRandom(NULL, out, (ULONG)len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        hax_err("BCryptGenRandom failed");
+        abort();
+    }
+#else
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         hax_err("open /dev/urandom: %s", strerror(errno));
@@ -35,6 +47,7 @@ void random_bytes(void *out, size_t len)
         bytes_read += (size_t)count;
     }
     close(fd);
+#endif
 }
 
 void gen_uuid_v4(char out[37])

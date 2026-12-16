@@ -90,7 +90,7 @@ static int run_replaces_resumed_preset(const struct cli_options *options)
     const struct cli_selection *selection = &options->selection;
     const char *environment_preset = getenv("HAX_PRESET");
 
-    /* Bash exports an empty HAX_PRESET to prevent inherited stances; it names no replacement. */
+    /* The shell tool clears HAX_PRESET to prevent inherited stances; it names no replacement. */
     return selection->provider || selection->model || selection->effort || selection->preset ||
            (environment_preset && *environment_preset);
 }
@@ -181,11 +181,22 @@ static void initialize_run_services(const char *resume_path)
 {
     trace_init();
     transcript_log_init();
+#ifndef _WIN32
     session_prune_start(resume_path);
+#else
+    (void)resume_path;
+#endif
 }
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    if (argc == 2) {
+        int status = win_clipboard_helper(argv[1]);
+        if (status >= 0)
+            return status;
+    }
+#endif
     initialize_config();
 
     int result = 1;
@@ -256,7 +267,9 @@ cleanup_provider:
     if (provider)
         provider->destroy(provider);
 cleanup_curl:
+#ifndef _WIN32
     session_prune_shutdown();
+#endif
     catalog_shutdown();
     curl_global_cleanup();
 cleanup_config:

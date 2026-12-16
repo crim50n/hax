@@ -144,7 +144,7 @@ The editor supports common readline-style movement and history keys. Notable hax
 | Ctrl-C | Clear the current prompt; twice on an empty prompt quits. |
 | Ctrl-D | Quit on an empty prompt. |
 | Ctrl-L | Clear the screen and redraw the prompt. |
-| Ctrl-G | Edit the prompt in `$VISUAL` or `$EDITOR`. |
+| Ctrl-G | Edit the prompt in `$VISUAL` or `$EDITOR`. With the Windows fallback, save in Notepad and press Enter in hax to reload. |
 | Ctrl-O | Open the rendered conversation in `$PAGER`. |
 | Ctrl-T | Open the model-facing transcript in `$PAGER`. |
 | Ctrl-V | Paste an image, or clipboard text when no image is available. |
@@ -277,7 +277,7 @@ neither.
 
 ## Background tasks and delegation
 
-Long-running commands may detach into managed background tasks instead of being killed at the bash
+Long-running commands may detach into managed background tasks instead of being killed at the command
 timeout. `/tasks` shows them. The model can wait for a task, collect its output, or stop it; completed
 tasks are reported without polling. Tasks belong to the conversation and are stopped when you leave
 it. In one-shot mode, tasks not awaited before the final answer are stopped.

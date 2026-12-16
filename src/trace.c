@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include "trace.h"
 
+#include <inttypes.h>
 #include <jansson.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +15,7 @@
 #include "diag.h"
 #include "xalloc.h"
 #include "system/clock.h"
+#include "system/fs.h"
 
 static pthread_mutex_t trace_mu = PTHREAD_MUTEX_INITIALIZER;
 static FILE *trace_fp;
@@ -23,23 +26,23 @@ static int trace_init_done;
  * `created` fields that may or may not update per chunk. Anchored on the first trace_* call
  * rather than process start so a `cat` of the file always starts at +0.000s. */
 static int trace_have_start;
-static long trace_start_ms;
-static long trace_last_ms;
+static int64_t trace_start_ms;
+static int64_t trace_last_ms;
 
 /* Caller must hold trace_mu. Writes "t+S.MMMs dt+S.MMMs" into out. */
 static void format_ts_locked(char *out, size_t cap)
 {
-    long now = monotonic_ms();
+    int64_t now = monotonic_ms();
     if (!trace_have_start) {
         trace_have_start = 1;
         trace_start_ms = now;
         trace_last_ms = now;
     }
-    long abs_ms = now - trace_start_ms;
-    long delta_ms = now - trace_last_ms;
+    int64_t abs_ms = now - trace_start_ms;
+    int64_t delta_ms = now - trace_last_ms;
     trace_last_ms = now;
-    snprintf(out, cap, "t+%ld.%03lds dt+%ld.%03lds", abs_ms / 1000, abs_ms % 1000, delta_ms / 1000,
-             delta_ms % 1000);
+    snprintf(out, cap, "t+%" PRId64 ".%03" PRId64 "s dt+%" PRId64 ".%03" PRId64 "s", abs_ms / 1000,
+             abs_ms % 1000, delta_ms / 1000, delta_ms % 1000);
 }
 
 static void trace_close_atexit(void)
@@ -66,7 +69,7 @@ void trace_init(void)
     const char *path = config_str("trace");
     if (!path || !*path)
         goto out_unlock;
-    trace_fp = fopen(path, "we");
+    trace_fp = fopen(path, FS_WRITE_NOINHERIT);
     if (!trace_fp) {
         hax_warn("HAX_TRACE: cannot open '%s' for writing", path);
         goto out_unlock;

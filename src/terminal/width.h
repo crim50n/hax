@@ -4,6 +4,9 @@
 
 #include <stddef.h>
 
+/* Either dimension is zero when unavailable. */
+void terminal_size(int *columns, int *rows);
+
 /* Physical terminal width on stdout, or 100 (matching DISPLAY_WIDTH_CAP) when stdout is not a
  * terminal or the size query fails. */
 int term_width(void);

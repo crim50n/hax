@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "agent_usage.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,7 @@ void attempt_log_init(struct attempt_log *log)
 void attempt_log_record(struct attempt_log *log, const struct stream_usage *usage,
                         const struct stream_response *response)
 {
-    long now_ms = monotonic_ms();
+    int64_t now_ms = monotonic_ms();
     if (log->count == ATTEMPT_LOG_MAX) {
         struct attempt *last = &log->attempts[log->count - 1];
         agent_usage_add(&last->usage, usage);
@@ -30,7 +31,7 @@ void attempt_log_record(struct attempt_log *log, const struct stream_usage *usag
         struct attempt *attempt = &log->attempts[log->count++];
         attempt->usage = *usage;
         /* A retry backoff cut short by the clock cannot make an attempt shorter than nothing. */
-        long elapsed_ms = now_ms - log->attempt_started_ms;
+        int64_t elapsed_ms = now_ms - log->attempt_started_ms;
         attempt->elapsed_ms = elapsed_ms > 0 ? elapsed_ms : 0;
         attempt->response_id = response && response->id ? xstrdup(response->id) : NULL;
         attempt->served_model = response && response->model ? xstrdup(response->model) : NULL;
@@ -115,7 +116,7 @@ void agent_usage_add(struct stream_usage *sum, const struct stream_usage *extra)
         sum->cost = (sum->cost < 0 ? 0 : sum->cost) + extra->cost;
 }
 
-struct turn_usage *agent_turn_usage_new(const struct stream_usage *usage, long elapsed_ms,
+struct turn_usage *agent_turn_usage_new(const struct stream_usage *usage, int64_t elapsed_ms,
                                         const struct provider *provider, const char *model)
 {
     if (!agent_usage_is_reported(usage) && elapsed_ms < 0)

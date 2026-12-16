@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "tools/bash_env.h"
+#include "tools/shell_env.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +17,16 @@ struct env_override {
 };
 
 static const struct env_override FIXED_OVERRIDES[] = {
+#ifdef _WIN32
+    /* No Unix pager or editor helpers are required on the child's PATH. */
+    {"PAGER", "PAGER="},
+    {"GIT_PAGER", "GIT_PAGER="},
+    {"GH_PAGER", "GH_PAGER="},
+    {"GIT_EDITOR", "GIT_EDITOR=cmd.exe /d /c exit 1"},
+    {"GIT_SEQUENCE_EDITOR", "GIT_SEQUENCE_EDITOR=cmd.exe /d /c exit 1"},
+    {"VISUAL", "VISUAL=cmd.exe /d /c exit 1"},
+    {"EDITOR", "EDITOR=cmd.exe /d /c exit 1"},
+#else
     /* Prevent interactive pagers from opening the controlling terminal. */
     {"PAGER", "PAGER=cat"},
     {"GIT_PAGER", "GIT_PAGER=cat"},
@@ -29,6 +39,7 @@ static const struct env_override FIXED_OVERRIDES[] = {
     {"GIT_SEQUENCE_EDITOR", "GIT_SEQUENCE_EDITOR=false"},
     {"VISUAL", "VISUAL=false"},
     {"EDITOR", "EDITOR=false"},
+#endif
 
     /* Suppress terminal formatting without NO_COLOR/FORCE_COLOR conflicts. */
     {"TERM", "TERM=dumb"},
@@ -47,7 +58,7 @@ static const struct env_override FIXED_OVERRIDES[] = {
     {"HAX_TRANSCRIPT", "HAX_TRANSCRIPT="},
 };
 
-void bash_env_set_selection(const char *provider, const char *model, const char *effort)
+void shell_env_set_selection(const char *provider, const char *model, const char *effort)
 {
     for (size_t i = 0; i < selection_count; i++)
         free(selection_env[i]);
@@ -60,22 +71,26 @@ void bash_env_set_selection(const char *provider, const char *model, const char 
     selection_env[selection_count++] = xstrdup("HAX_PRESET=");
 }
 
-static int entry_has_name(const char *entry, const char *name)
+static int entry_has_name(const char *entry, const char *name, size_t name_len)
 {
-    size_t name_len = strlen(name);
+#ifdef _WIN32
+    return _strnicmp(entry, name, name_len) == 0 && entry[name_len] == '=';
+#else
     return strncmp(entry, name, name_len) == 0 && entry[name_len] == '=';
+#endif
 }
 
 static int entry_is_overridden(const char *entry, const char *const *dynamic, size_t dynamic_count)
 {
     for (size_t i = 0; i < sizeof(FIXED_OVERRIDES) / sizeof(FIXED_OVERRIDES[0]); i++) {
-        if (entry_has_name(entry, FIXED_OVERRIDES[i].name))
+        const char *name = FIXED_OVERRIDES[i].name;
+        if (entry_has_name(entry, name, strlen(name)))
             return 1;
     }
     for (size_t i = 0; i < dynamic_count; i++) {
         const char *separator = strchr(dynamic[i], '=');
         size_t name_len = (size_t)(separator - dynamic[i]);
-        if (strncmp(entry, dynamic[i], name_len) == 0 && entry[name_len] == '=')
+        if (entry_has_name(entry, dynamic[i], name_len))
             return 1;
     }
     return 0;
@@ -97,9 +112,11 @@ static const char *subagent_depth_assignment(void)
     return assignment;
 }
 
-char **bash_build_child_env(void)
+char **shell_build_child_env(void)
 {
+#ifndef _WIN32
     extern char **environ;
+#endif
 
     size_t inherited_count = 0;
     while (environ[inherited_count])

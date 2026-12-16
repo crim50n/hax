@@ -5,6 +5,8 @@
 /* Textual path transforms: no filesystem access or dot-segment normalization. Non-NULL results are
  * allocated and owned by the caller. */
 
+int path_absolute(const char *path);
+
 /* Join non-NULL paths with one separator, trimming trailing slashes from base (except root) and
  * leading slashes from suffix. */
 char *path_join(const char *base, const char *suffix);

@@ -3,6 +3,7 @@
 #define HAX_RENDER_RENDER_CTX_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "render/disp.h"
 
@@ -31,7 +32,7 @@ struct render_ctx {
     } cluster;
 
     struct {
-        long deadline_ms; /* 0 when no retry is pending */
+        int64_t deadline_ms; /* 0 when no retry is pending */
         int next_attempt;
         int max_attempts;
     } retry;
@@ -94,7 +95,7 @@ void render_progress(struct render_ctx *render, long processed, long total, long
 
 /* Format the retry indicator for now_ms into out: a countdown while the retry sleep is pending,
  * and a plain attempt marker once the deadline has passed and the retried request is in flight. */
-void render_retry_label(const struct render_ctx *render, long now_ms, char *out, size_t size);
+void render_retry_label(const struct render_ctx *render, int64_t now_ms, char *out, size_t size);
 
 /* Repaint the retry label from the current retry state; a no-op without a pending retry. */
 void render_update_retry_label(struct render_ctx *render);

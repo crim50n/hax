@@ -13,10 +13,10 @@ int parse_hex(const char *digits, size_t count, uint32_t *out);
 
 /* Round to seconds and format compactly, omitting zero remainders ("10m", "2h"); non-positive
  * values produce "0s". */
-void format_duration(char *out, size_t out_size, long duration_ms);
+void format_duration(char *out, size_t out_size, int64_t duration_ms);
 /* As format_duration, but zero remainders stay ("10m 00s"), so a display that repaints in
  * place never shrinks and regrows at a unit boundary while ticking. */
-void format_duration_steady(char *out, size_t out_size, long duration_ms);
+void format_duration_steady(char *out, size_t out_size, int64_t duration_ms);
 /* Use more decimal places for sub-dollar values; non-positive values produce "$0.00". */
 void format_cost(char *out, size_t out_size, double usd);
 /* Smallest cost worth printing next to a token count; smaller estimates are omitted. */

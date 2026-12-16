@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "tools/bash_cd_strip.h"
+#include "tools/posix_cd_strip.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -120,7 +120,7 @@ static char *resolve_cd_target(const char *token, size_t token_len, enum quote_m
     return path;
 }
 
-size_t bash_strip_cd_prefix(const char *command, const char *cwd, const char *home)
+size_t posix_strip_cd_prefix(const char *command, const char *cwd, const char *home)
 {
     if (!command || !cwd)
         return 0;

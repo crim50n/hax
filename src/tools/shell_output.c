@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "tools/bash_output.h"
+#include "tools/shell_output.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -7,19 +7,18 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
-/* The wait macros are provided by <sys/wait.h> per POSIX; glibc also leaks
- * them through <stdlib.h>, so the include cleaner cannot attribute them. */
-#include <sys/wait.h> // IWYU pragma: keep
 
 #include "buf.h"
 #include "xalloc.h"
 #include "system/fd.h"
 #include "system/tempfiles.h"
+#include "system/wait.h" // IWYU pragma: keep
 #include "text/utf8_sanitize.h"
 #include "tools/output_cap.h"
+#include "tools/shell.h"
 
 /* Spill must precede the hard drain limit so killed producers are reported as truncated. */
-#define BASH_OUTPUT_MEMORY_CAP_MAX (BASH_OUTPUT_DRAIN_LIMIT - 64L * 1024)
+#define SHELL_OUTPUT_MEMORY_CAP_MAX (SHELL_OUTPUT_DRAIN_LIMIT - 64L * 1024)
 
 static void format_timeout_for_model(char *buf, size_t buf_len, long timeout_ms)
 {
@@ -29,7 +28,7 @@ static void format_timeout_for_model(char *buf, size_t buf_len, long timeout_ms)
         snprintf(buf, buf_len, "%ldms", timeout_ms);
 }
 
-struct bash_output {
+struct shell_output {
     struct buf memory;
     size_t memory_cap;
     int spilled;
@@ -41,11 +40,11 @@ struct bash_output {
     int has_partial_line;
 };
 
-static void output_init(struct bash_output *output, size_t memory_cap)
+static void output_init(struct shell_output *output, size_t memory_cap)
 {
     buf_init(&output->memory);
     output->memory_cap =
-        memory_cap > BASH_OUTPUT_MEMORY_CAP_MAX ? BASH_OUTPUT_MEMORY_CAP_MAX : memory_cap;
+        memory_cap > SHELL_OUTPUT_MEMORY_CAP_MAX ? SHELL_OUTPUT_MEMORY_CAP_MAX : memory_cap;
     output->spilled = 0;
     output->fd = -1;
     output->path = NULL;
@@ -73,9 +72,9 @@ static size_t count_newlines(const char *data, size_t len)
 }
 
 /* The spill may contain binary bytes, so its extension must not imply a text encoding. */
-static int output_open_tempfile(struct bash_output *output)
+static int output_open_tempfile(struct shell_output *output)
 {
-    output->fd = tempfile_create("bash-", ".log", &output->path);
+    output->fd = tempfile_create(SHELL_TOOL_NAME "-", ".log", &output->path);
     if (output->fd < 0) {
         output->write_failed = 1;
         return -1;
@@ -83,7 +82,7 @@ static int output_open_tempfile(struct bash_output *output)
     return 0;
 }
 
-static void output_spill(struct bash_output *output)
+static void output_spill(struct shell_output *output)
 {
     /* Mark the attempt before opening so a failure is not retried for every later chunk. */
     output->spilled = 1;
@@ -96,7 +95,7 @@ static void output_spill(struct bash_output *output)
 }
 
 /* Totals describe produced output even when the backing file can no longer be written. */
-static void output_write(struct bash_output *output, const char *data, size_t len)
+static void output_write(struct shell_output *output, const char *data, size_t len)
 {
     if (len == 0)
         return;
@@ -120,7 +119,7 @@ static void output_write(struct bash_output *output, const char *data, size_t le
         output->write_failed = 1;
 }
 
-static void output_free(struct bash_output *output)
+static void output_free(struct shell_output *output)
 {
     buf_free(&output->memory);
     if (output->fd >= 0) {
@@ -131,21 +130,22 @@ static void output_free(struct bash_output *output)
     output->path = NULL;
 }
 
-static void output_unlink(struct bash_output *output)
+static void output_unlink(struct shell_output *output)
 {
+    /* Windows cannot unlink a spool while the CRT descriptor is open. */
+    if (output->fd >= 0) {
+        close(output->fd);
+        output->fd = -1;
+    }
     if (output->path) {
         unlink(output->path);
         tempfile_untrack(output->path);
         free(output->path);
         output->path = NULL;
     }
-    if (output->fd >= 0) {
-        close(output->fd);
-        output->fd = -1;
-    }
 }
 
-void bash_format_byte_size(char *buf, size_t buf_size, size_t bytes)
+void shell_format_byte_size(char *buf, size_t buf_size, size_t bytes)
 {
     if (bytes < 1024)
         snprintf(buf, buf_size, "%zuB", bytes);
@@ -160,7 +160,7 @@ void bash_format_byte_size(char *buf, size_t buf_size, size_t bytes)
 }
 
 /* Line capping may split a UTF-8 codepoint, so sanitize before building JSON output. */
-void bash_output_append_sanitized(struct buf *body, const char *data, size_t len)
+void shell_output_append_sanitized(struct buf *body, const char *data, size_t len)
 {
     size_t capped_len = 0;
     char *capped = cap_line_lengths(data ? data : "", len, OUTPUT_CAP_LINE_WIDTH, &capped_len);
@@ -170,9 +170,9 @@ void bash_output_append_sanitized(struct buf *body, const char *data, size_t len
     free(sanitized);
 }
 
-int bash_read_head_slice(int fd, off_t range_start, size_t cap_bytes, size_t cap_lines,
-                         off_t limit_off, struct buf *out, size_t *kept_bytes_out,
-                         size_t *kept_lines_out)
+int shell_read_head_slice(int fd, off_t range_start, size_t cap_bytes, size_t cap_lines,
+                          off_t limit_off, struct buf *out, size_t *kept_bytes_out,
+                          size_t *kept_lines_out)
 {
     *kept_bytes_out = 0;
     *kept_lines_out = 0;
@@ -210,9 +210,9 @@ int bash_read_head_slice(int fd, off_t range_start, size_t cap_bytes, size_t cap
     return 0;
 }
 
-int bash_read_tail_slice(int fd, off_t range_start, size_t range_bytes, size_t cap_bytes,
-                         size_t cap_lines, struct buf *out, size_t *kept_bytes_out,
-                         size_t *kept_lines_out)
+int shell_read_tail_slice(int fd, off_t range_start, size_t range_bytes, size_t cap_bytes,
+                          size_t cap_lines, struct buf *out, size_t *kept_bytes_out,
+                          size_t *kept_lines_out)
 {
     size_t bytes_to_read = range_bytes < cap_bytes ? range_bytes : cap_bytes;
     off_t start = range_start + (off_t)(range_bytes - bytes_to_read);
@@ -259,14 +259,14 @@ int bash_read_tail_slice(int fd, off_t range_start, size_t range_bytes, size_t c
     return 0;
 }
 
-static void append_status(struct buf *out, enum bash_stop_reason reason, long timeout_ms,
+static void append_status(struct buf *out, enum shell_stop_reason reason, long timeout_ms,
                           int wait_status)
 {
-    if (reason == BASH_STOP_INTERRUPT) {
+    if (reason == SHELL_STOP_INTERRUPT) {
         buf_append_str(out, "\n[interrupted]");
         return;
     }
-    if (reason == BASH_STOP_TIMEOUT) {
+    if (reason == SHELL_STOP_TIMEOUT) {
         char formatted_timeout[32];
         format_timeout_for_model(formatted_timeout, sizeof(formatted_timeout), timeout_ms);
         char footer[64];
@@ -286,7 +286,7 @@ static void append_status(struct buf *out, enum bash_stop_reason reason, long ti
         snprintf(footer, sizeof(footer), "\n[signal %d]", WTERMSIG(wait_status));
         buf_append_str(out, footer);
     }
-    if (reason == BASH_STOP_ORPHANED) {
+    if (reason == SHELL_STOP_ORPHANED) {
         char formatted_timeout[32];
         format_timeout_for_model(formatted_timeout, sizeof(formatted_timeout), timeout_ms);
         char footer[160];
@@ -299,12 +299,12 @@ static void append_status(struct buf *out, enum bash_stop_reason reason, long ti
 }
 
 static void append_run_suffix(struct buf *out, size_t total_bytes, int binary, int body_present,
-                              enum bash_stop_reason reason, long timeout_ms, int wait_status)
+                              enum shell_stop_reason reason, long timeout_ms, int wait_status)
 {
     size_t before = out->len;
     if (binary) {
         char total_size[16];
-        bash_format_byte_size(total_size, sizeof(total_size), total_bytes);
+        shell_format_byte_size(total_size, sizeof(total_size), total_bytes);
         char marker[64];
         snprintf(marker, sizeof(marker), "[binary output suppressed: %s]", total_size);
         buf_append_str(out, marker);
@@ -324,7 +324,7 @@ static void append_sanitized_marker(struct buf *body, char *marker)
 }
 
 /* Embed model-facing truncation markers here; the live renderer applies its own elision. */
-static void build_model_body(struct bash_output *output, int binary, struct buf *body)
+static void build_model_body(struct shell_output *output, int binary, struct buf *body)
 {
     if (binary) {
         output_unlink(output);
@@ -332,7 +332,7 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
     }
 
     if (!output->spilled) {
-        bash_output_append_sanitized(body, output->memory.data, output->memory.len);
+        shell_output_append_sanitized(body, output->memory.data, output->memory.len);
         output_unlink(output);
         return;
     }
@@ -343,14 +343,14 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
         /* Open failure retains the memory prefix; a partial file is not safe to advertise. */
         size_t kept_bytes = 0, kept_lines = 0;
         if (output->memory.len > 0) {
-            bash_output_append_sanitized(body, output->memory.data, output->memory.len);
+            shell_output_append_sanitized(body, output->memory.data, output->memory.len);
             kept_bytes = output->memory.len;
             kept_lines = count_newlines(output->memory.data, output->memory.len) +
                          (output->memory.data[output->memory.len - 1] != '\n' ? 1 : 0);
         }
         char kept_size[16], total_size[16];
-        bash_format_byte_size(kept_size, sizeof(kept_size), kept_bytes);
-        bash_format_byte_size(total_size, sizeof(total_size), output->total_bytes);
+        shell_format_byte_size(kept_size, sizeof(kept_size), kept_bytes);
+        shell_format_byte_size(total_size, sizeof(total_size), output->total_bytes);
         append_sanitized_marker(body,
                                 xasprintf("\n[output truncated: last %zu of %zu lines, %s of %s; "
                                           "full output unavailable (temp file write failed)]",
@@ -368,8 +368,8 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
     struct buf tail_raw;
     buf_init(&tail_raw);
     size_t tail_bytes = 0, tail_lines = 0;
-    if (bash_read_tail_slice(output->fd, 0, output->total_bytes, tail_cap_bytes, tail_cap_lines,
-                             &tail_raw, &tail_bytes, &tail_lines) != 0) {
+    if (shell_read_tail_slice(output->fd, 0, output->total_bytes, tail_cap_bytes, tail_cap_lines,
+                              &tail_raw, &tail_bytes, &tail_lines) != 0) {
         buf_free(&tail_raw);
         append_sanitized_marker(body, xasprintf("\n[output truncated: %zu lines, full output "
                                                 "unavailable (spill read failed)]",
@@ -382,15 +382,15 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
     struct buf head_raw;
     buf_init(&head_raw);
     size_t head_bytes = 0, head_lines = 0;
-    bash_read_head_slice(output->fd, 0, head_cap_bytes, head_cap_lines, tail_offset, &head_raw,
-                         &head_bytes, &head_lines);
+    shell_read_head_slice(output->fd, 0, head_cap_bytes, head_cap_lines, tail_offset, &head_raw,
+                          &head_bytes, &head_lines);
 
     /* A byte gap can exist within one long line even when no whole lines were omitted. */
     size_t omitted_lines =
         line_count > head_lines + tail_lines ? line_count - head_lines - tail_lines : 0;
     size_t gap_bytes = (size_t)tail_offset - head_bytes;
     if (head_lines > 0 && gap_bytes > 0) {
-        bash_output_append_sanitized(body, head_raw.data, head_raw.len);
+        shell_output_append_sanitized(body, head_raw.data, head_raw.len);
         char *marker;
         if (omitted_lines > 0) {
             marker = xasprintf("... [output truncated: omitted %zu of %zu lines (kept first %zu, "
@@ -398,29 +398,29 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
                                omitted_lines, line_count, head_lines, tail_lines, output->path);
         } else {
             char gap_size[16];
-            bash_format_byte_size(gap_size, sizeof(gap_size), gap_bytes);
+            shell_format_byte_size(gap_size, sizeof(gap_size), gap_bytes);
             marker = xasprintf("... [output truncated: omitted %s mid-line; full output saved to "
                                "%s] ...\n",
                                gap_size, output->path);
         }
         append_sanitized_marker(body, marker);
-        bash_output_append_sanitized(body, tail_raw.data, tail_raw.len);
+        shell_output_append_sanitized(body, tail_raw.data, tail_raw.len);
     } else {
         /* Tail-only fallback reclaims the budget initially reserved for the head. */
         buf_reset(&tail_raw);
         tail_bytes = 0;
         tail_lines = 0;
-        if (bash_read_tail_slice(output->fd, 0, output->total_bytes, output_cap_bytes(),
-                                 OUTPUT_CAP_LINES, &tail_raw, &tail_bytes, &tail_lines) != 0) {
+        if (shell_read_tail_slice(output->fd, 0, output->total_bytes, output_cap_bytes(),
+                                  OUTPUT_CAP_LINES, &tail_raw, &tail_bytes, &tail_lines) != 0) {
             append_sanitized_marker(body, xasprintf("\n[output truncated: %zu lines, full output "
                                                     "unavailable (spill read failed)]",
                                                     line_count));
             output_unlink(output);
         } else {
             char kept_size[16], total_size[16];
-            bash_format_byte_size(kept_size, sizeof(kept_size), tail_bytes);
-            bash_format_byte_size(total_size, sizeof(total_size), output->total_bytes);
-            bash_output_append_sanitized(body, tail_raw.data, tail_raw.len);
+            shell_format_byte_size(kept_size, sizeof(kept_size), tail_bytes);
+            shell_format_byte_size(total_size, sizeof(total_size), output->total_bytes);
+            shell_output_append_sanitized(body, tail_raw.data, tail_raw.len);
             append_sanitized_marker(
                 body, xasprintf("\n[output truncated: last %zu of %zu lines, %s of %s; "
                                 "full output saved to %s]",
@@ -431,24 +431,24 @@ static void build_model_body(struct bash_output *output, int binary, struct buf 
     buf_free(&tail_raw);
 }
 
-struct bash_output *bash_output_create(size_t memory_cap)
+struct shell_output *shell_output_create(size_t memory_cap)
 {
-    struct bash_output *output = xmalloc(sizeof(*output));
+    struct shell_output *output = xmalloc(sizeof(*output));
     output_init(output, memory_cap);
     return output;
 }
 
-void bash_output_append(struct bash_output *output, const char *data, size_t len)
+void shell_output_append(struct shell_output *output, const char *data, size_t len)
 {
     output_write(output, data, len);
 }
 
-size_t bash_output_size(const struct bash_output *output)
+size_t shell_output_size(const struct shell_output *output)
 {
     return output->total_bytes;
 }
 
-int bash_output_detach_file(struct bash_output *output, char **path_out)
+int shell_output_detach_file(struct shell_output *output, char **path_out)
 {
     *path_out = NULL;
     if (!output->spilled)
@@ -462,14 +462,14 @@ int bash_output_detach_file(struct bash_output *output, char **path_out)
     return fd;
 }
 
-void bash_output_reattach_file(struct bash_output *output, int fd, char *path)
+void shell_output_reattach_file(struct shell_output *output, int fd, char *path)
 {
     output->fd = fd;
     output->path = path;
 }
 
-char *bash_output_format_suffix(size_t total_bytes, int binary, int body_present,
-                                enum bash_stop_reason reason, long timeout_ms, int wait_status)
+char *shell_output_format_suffix(size_t total_bytes, int binary, int body_present,
+                                 enum shell_stop_reason reason, long timeout_ms, int wait_status)
 {
     struct buf suffix;
     buf_init(&suffix);
@@ -477,8 +477,8 @@ char *bash_output_format_suffix(size_t total_bytes, int binary, int body_present
     return buf_steal(&suffix);
 }
 
-char *bash_output_finish(struct bash_output *output, int binary, enum bash_stop_reason reason,
-                         long timeout_ms, int wait_status)
+char *shell_output_finish(struct shell_output *output, int binary, enum shell_stop_reason reason,
+                          long timeout_ms, int wait_status)
 {
     struct buf result;
     buf_init(&result);
@@ -488,7 +488,7 @@ char *bash_output_finish(struct bash_output *output, int binary, enum bash_stop_
     return buf_steal(&result);
 }
 
-void bash_output_destroy(struct bash_output *output)
+void shell_output_destroy(struct shell_output *output)
 {
     if (!output)
         return;

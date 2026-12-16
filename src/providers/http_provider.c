@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "providers/http_provider.h"
 
+#ifndef _WIN32
 #include <fnmatch.h>
+#endif
 #include <jansson.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +26,9 @@
 #include "providers/responses_body.h"
 #include "providers/stream_retry.h"
 #include "providers/wire.h"
+#ifdef _WIN32
+#include "text/glob.h"
+#endif
 #include "text/placeholder.h"
 #include "text/url.h"
 #include "transport/api_error.h"
@@ -352,7 +357,11 @@ static char *stream_auth_error_message(void *ctx, long http_status, const char *
 static const struct wire *resolve_model_wire(struct http_provider *provider, const char *model)
 {
     for (size_t i = 0; i < provider->n_wire_rules; i++)
+#ifdef _WIN32
+        if (glob_match(provider->wire_rules[i].pattern, model))
+#else
         if (fnmatch(provider->wire_rules[i].pattern, model, 0) == 0)
+#endif
             return provider->wire_rules[i].wire;
 
     if (provider->catalog_wires) {

@@ -2,6 +2,8 @@
 #ifndef HAX_RENDER_SPINNER_H
 #define HAX_RENDER_SPINNER_H
 
+#include <stdint.h>
+
 /* The animated glyph and status label that the footer paints while work is in progress. Pure: the
  * footer owns the terminal, the animation thread, and locking. */
 
@@ -14,7 +16,7 @@ const char *spinner_glyph_now(void);
 
 /* Append the status row: the glyph and the label, prefixed by elapsed_ms once it marks a long wait
  * and both fit. The row fits max_cells; returns its cell width. */
-int spinner_format_status(struct buf *out, const char *glyph, const char *label, long elapsed_ms,
+int spinner_format_status(struct buf *out, const char *glyph, const char *label, int64_t elapsed_ms,
                           int max_cells);
 
 /* How long a requested label must stay stable before it is displayed. */
@@ -33,7 +35,7 @@ struct spinner_label {
     long settle_ms; /* SPINNER_LABEL_SETTLE_MS after init */
     char *pending_text; /* NULL when no request is pending */
     char *pending_key;
-    long pending_since_ms;
+    int64_t pending_since_ms;
 };
 
 /* Display text under the default key. */
@@ -49,9 +51,9 @@ int spinner_label_set(struct spinner_label *label, const char *key, const char *
  * text at once, and repeating the pending key updates its text but keeps its settling time.
  * Returns whether the displayed text changed. */
 int spinner_label_request(struct spinner_label *label, const char *key, const char *text,
-                          long now_ms);
+                          int64_t now_ms);
 
 /* Display a pending key that has stayed stable for settle_ms by now_ms. */
-void spinner_label_settle(struct spinner_label *label, long now_ms);
+void spinner_label_settle(struct spinner_label *label, int64_t now_ms);
 
 #endif /* HAX_RENDER_SPINNER_H */

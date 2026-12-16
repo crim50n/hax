@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "xalloc.h"
+#include "system/fs.h"
 #include "system/path.h"
 #include "text/utf8.h"
 
@@ -137,7 +138,7 @@ int tempfile_create(const char *prefix, const char *suffix, char **path_out)
     /* The private directory supplies the randomness; sequential entry names stay readable. */
     for (int attempt = 0; attempt < TEMPFILE_MAX_ATTEMPTS; attempt++) {
         char *path = xasprintf("%s/%s%u%s", dir, prefix, ++next_file_id, suffix);
-        int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+        int fd = fs_open_private(path, O_CREAT | O_EXCL | O_RDWR);
         if (fd >= 0) {
             track_file(path);
             *path_out = path;

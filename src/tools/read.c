@@ -246,17 +246,23 @@ static char *format_downscale_hint(const char *path)
     const char *path_prefix = path[0] == '-' ? "./" : "";
 
     char *executable_path = fs_which("magick");
-    const char *command = NULL;
-    if (executable_path) {
-        command = "magick";
-    } else {
+    const char *command = executable_path ? "magick" : NULL;
+#ifndef _WIN32
+    /* Windows ships an unrelated disk utility named convert.exe. */
+    if (!command) {
         executable_path = fs_which("convert");
         if (executable_path)
             command = "convert"; /* ImageMagick 6 */
     }
+#endif
 
     char *hint;
     if (command) {
+#ifdef _WIN32
+        hint = xasprintf("downscale it first, e.g.: magick %s%s -resize '1568x1568>' "
+                         "\"$env:TEMP/downscaled.png\" — then read the copy",
+                         path_prefix, quoted_path);
+#else
         hint = xasprintf("downscale it first, e.g.: %s %s%s -resize '1568x1568>' "
                          "/tmp/downscaled.png — then read the copy",
                          command, path_prefix, quoted_path);
@@ -264,6 +270,7 @@ static char *format_downscale_hint(const char *path)
         hint = xasprintf("downscale it first, e.g.: sips -Z 1568 %s%s "
                          "--out /tmp/downscaled.png — then read the copy",
                          path_prefix, quoted_path);
+#endif
     } else {
         hint = xstrdup("downscale it first (no ImageMagick found on PATH; ask the user how "
                        "they'd like to resize it)");
@@ -363,9 +370,12 @@ static char *parse_line_argument(json_t *root, const char *name, long *value, in
     if (!json_is_integer(argument))
         return xasprintf("'%s' must be an integer", name);
 
-    *value = (long)json_integer_value(argument);
-    if (*value < 1)
+    json_int_t number = json_integer_value(argument);
+    if (number < 1)
         return xasprintf("'%s' must be >= 1", name);
+    if (number > LONG_MAX)
+        return xasprintf("'%s' must be <= %ld", name, LONG_MAX);
+    *value = (long)number;
     return NULL;
 }
 
@@ -454,7 +464,11 @@ static char *run(const char *args_json, struct tool_run_ctx *ctx)
     size_t output_limit = output_cap_bytes();
     if (!offset_provided && !limit_provided && (size_t)st.st_size > output_limit) {
         result = xasprintf("%s is %lld bytes; cap is %zu. Pass offset/limit to read a slice, "
+#ifdef _WIN32
+                           "or use powershell with Select-String or Get-Content.",
+#else
                            "or use bash with grep/head/tail.",
+#endif
                            path, (long long)st.st_size, output_limit);
         goto out;
     }
@@ -505,18 +519,14 @@ static char *format_line_range(const char *args_json)
     int has_range = offset_json || limit_json;
     const char *path = json_string_value(json_object_get(root, "path"));
     if (has_range && !path_has_image_extension(path)) {
-        long offset = json_is_integer(offset_json) ? (long)json_integer_value(offset_json) : 1;
-        if (json_is_integer(limit_json)) {
-            long limit = (long)json_integer_value(limit_json);
-            if (limit < 1) {
-                range = xasprintf(":%ld-", offset);
-            } else {
-                /* Tool arguments are untrusted; clamp rather than overflowing the range end. */
-                long end = offset > LONG_MAX - limit + 1 ? LONG_MAX : offset + limit - 1;
-                range = xasprintf(":%ld-%ld", offset, end);
-            }
+        long long offset = json_is_integer(offset_json) ? json_integer_value(offset_json) : 1;
+        long long limit = json_integer_value(limit_json);
+        if (limit > 0) {
+            /* Tool arguments are untrusted; clamp rather than overflowing the range end. */
+            long long end = offset > LLONG_MAX - (limit - 1) ? LLONG_MAX : offset + (limit - 1);
+            range = xasprintf(":%lld-%lld", offset, end);
         } else {
-            range = xasprintf(":%ld-", offset);
+            range = xasprintf(":%lld-", offset);
         }
     }
     json_decref(root);

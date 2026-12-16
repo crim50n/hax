@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -24,8 +25,6 @@
 #include "text/base64.h"
 
 /* Cap untrusted helper output before it reaches the editor or image decoder. */
-#define CLIPBOARD_IMAGE_MAX_BYTES (64u << 20)
-#define CLIPBOARD_TEXT_MAX_BYTES  (1u << 20)
 #define CLIPBOARD_TYPES_MAX_BYTES (64u << 10)
 
 #define OSC52_PREFIX      ANSI_ESC "]52;c;"
@@ -157,10 +156,10 @@ static int is_ssh_session(void)
 }
 
 /* Every helper consumes the same absolute deadline. */
-static char *capture_helper_output(const char *const *argv, size_t max_bytes, long deadline_ms,
+static char *capture_helper_output(const char *const *argv, size_t max_bytes, int64_t deadline_ms,
                                    size_t *out_len)
 {
-    long remaining_ms = deadline_ms - monotonic_ms();
+    int64_t remaining_ms = deadline_ms - monotonic_ms();
     if (remaining_ms <= 0)
         return NULL;
     int timeout_ms = remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms;
@@ -169,7 +168,7 @@ static char *capture_helper_output(const char *const *argv, size_t max_bytes, lo
 
 #ifdef __APPLE__
 /* AppleScript writes binary clipboard data through a file rather than stdout. */
-static char *paste_image_with_osascript(size_t *out_len, long deadline_ms)
+static char *paste_image_with_osascript(size_t *out_len, int64_t deadline_ms)
 {
     const char *temp_dir = getenv("TMPDIR");
     if (!temp_dir || !*temp_dir)
@@ -261,7 +260,7 @@ static const char *pick_image_mime_type(const char *offered_types)
 
 /* `listing_succeeded` distinguishes an authoritative no-image result from an unavailable helper. */
 static const char *list_image_mime_type(const char *const *argv, int *listing_succeeded,
-                                        long deadline_ms)
+                                        int64_t deadline_ms)
 {
     size_t listing_len;
     char *listing =
@@ -277,7 +276,7 @@ static const char *list_image_mime_type(const char *const *argv, int *listing_su
 }
 #endif /* __APPLE__ */
 
-char *clipboard_paste_image(size_t *out_len, long deadline_ms)
+char *clipboard_paste_image(size_t *out_len, int64_t deadline_ms)
 {
 #ifdef __APPLE__
     return paste_image_with_osascript(out_len, deadline_ms);
@@ -305,7 +304,7 @@ char *clipboard_paste_image(size_t *out_len, long deadline_ms)
 #endif
 }
 
-char *clipboard_paste_text(size_t *out_len, long deadline_ms)
+char *clipboard_paste_text(size_t *out_len, int64_t deadline_ms)
 {
     {
         const char *argv[] = {"pbpaste", NULL};

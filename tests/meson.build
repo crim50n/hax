@@ -1,11 +1,13 @@
 # Fixtures shared across tests, each a header with its implementation beside it.
 test_support = library('test_support',
+    # Exercise the fallback for platforms without fnmatch(3).
+    '../src/text/glob.c',
     'harness.c',
     'late_writer.c',
     'loopback.c',
     'output.c',
     'probe_fixture.c',
-    'tools/bash_fixtures.c',
+    'tools/shell_fixtures.c',
     dependencies: [hax_dep],
     override_options: environ_lib_options,
 )
@@ -138,6 +140,7 @@ test_sources = [
     'text/test_display_safe.c',
     'text/test_fmt.c',
     'text/test_frontmatter.c',
+    'text/test_glob.c',
     'text/test_json_scan.c',
     'text/test_placeholder.c',
     'text/test_sha256.c',
@@ -148,10 +151,10 @@ test_sources = [
     'text/test_utf8_sanitize.c',
     'text/test_width.c',
 
-    'tools/test_bash.c',
-    'tools/test_bash_cd_strip.c',
-    'tools/test_bash_classify.c',
-    'tools/test_bash_output.c',
+    'tools/test_posix_cd_strip.c',
+    'tools/test_posix_classify.c',
+    'tools/test_shell_output.c',
+    'tools/test_shell_tool.c',
     'tools/test_edit.c',
     'tools/test_image_sniff.c',
     'tools/test_output_cap.c',

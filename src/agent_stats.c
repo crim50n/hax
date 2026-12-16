@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "agent_stats.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -182,7 +183,7 @@ void agent_stats_collect(const struct agent_session *session, size_t from_item, 
 }
 
 int agent_format_stats_segments(char segments[][AGENT_STATS_SEGMENT_LEN], long context_tokens,
-                                long context_limit, long elapsed_ms, double session_spend,
+                                long context_limit, int64_t elapsed_ms, double session_spend,
                                 int spend_estimated)
 {
     int count = 0;

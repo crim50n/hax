@@ -46,36 +46,36 @@ int parse_hex(const char *digits, size_t count, uint32_t *out)
     return 1;
 }
 
-void format_duration(char *out, size_t out_size, long duration_ms)
+void format_duration(char *out, size_t out_size, int64_t duration_ms)
 {
-    long seconds = 0;
+    long long seconds = 0;
     if (duration_ms > 0)
         seconds = duration_ms / 1000 + (duration_ms % 1000 >= 500);
 
     if (seconds < 60)
-        snprintf(out, out_size, "%lds", seconds);
+        snprintf(out, out_size, "%llds", seconds);
     else if (seconds < 3600 && seconds % 60 == 0)
-        snprintf(out, out_size, "%ldm", seconds / 60);
+        snprintf(out, out_size, "%lldm", seconds / 60);
     else if (seconds < 3600)
-        snprintf(out, out_size, "%ldm %02lds", seconds / 60, seconds % 60);
+        snprintf(out, out_size, "%lldm %02llds", seconds / 60, seconds % 60);
     else if (seconds % 3600 == 0)
-        snprintf(out, out_size, "%ldh", seconds / 3600);
+        snprintf(out, out_size, "%lldh", seconds / 3600);
     else
-        snprintf(out, out_size, "%ldh %02ldm", seconds / 3600, seconds % 3600 / 60);
+        snprintf(out, out_size, "%lldh %02lldm", seconds / 3600, seconds % 3600 / 60);
 }
 
-void format_duration_steady(char *out, size_t out_size, long duration_ms)
+void format_duration_steady(char *out, size_t out_size, int64_t duration_ms)
 {
-    long seconds = 0;
+    long long seconds = 0;
     if (duration_ms > 0)
         seconds = duration_ms / 1000 + (duration_ms % 1000 >= 500);
 
     if (seconds < 60)
-        snprintf(out, out_size, "%lds", seconds);
+        snprintf(out, out_size, "%llds", seconds);
     else if (seconds < 3600)
-        snprintf(out, out_size, "%ldm %02lds", seconds / 60, seconds % 60);
+        snprintf(out, out_size, "%lldm %02llds", seconds / 60, seconds % 60);
     else
-        snprintf(out, out_size, "%ldh %02ldm", seconds / 3600, seconds % 3600 / 60);
+        snprintf(out, out_size, "%lldh %02lldm", seconds / 3600, seconds % 3600 / 60);
 }
 
 void format_cost(char *out, size_t out_size, double usd)

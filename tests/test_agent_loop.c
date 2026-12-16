@@ -1525,7 +1525,7 @@ static void test_loop_injects_finished_task_note(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", "30ms", 1);
     char *launch =
-        TOOL_BASH.run("{\"command\":\"sleep 0.1; echo bg-note-done\",\"background\":true}", NULL);
+        TOOL_SHELL.run("{\"command\":\"sleep 0.1; echo bg-note-done\",\"background\":true}", NULL);
     EXPECT(strstr(launch, "detached as task t") != NULL);
     free(launch);
     unsetenv("HAX_BASH_BACKGROUND_YIELD");

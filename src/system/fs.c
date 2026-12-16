@@ -10,11 +10,30 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 #include "xalloc.h"
 #include "system/fd.h"
 #include "system/path.h"
 #include "text/diff.h"
+
+static int make_directory(const char *path)
+{
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
+
+#ifndef _WIN32
+int fs_open_private(const char *path, int flags)
+{
+    return open(path, flags, 0600);
+}
+#endif
 
 int fs_mkdir_p(const char *path)
 {
@@ -22,21 +41,50 @@ int fs_mkdir_p(const char *path)
         return 0;
 
     char *path_copy = xstrdup(path);
+#ifdef _WIN32
+    for (char *p = path_copy; *p; p++)
+        if (*p == '\\')
+            *p = '/';
+#endif
     size_t path_len = strlen(path_copy);
     int saved_errno;
     while (path_len > 1 && path_copy[path_len - 1] == '/')
         path_copy[--path_len] = '\0';
 
-    for (size_t i = 1; i < path_len; i++) {
+    size_t first = 1;
+#ifdef _WIN32
+    if (strncmp(path_copy, "//", 2) == 0) {
+        /* A UNC share is a volume root, never a directory we can create. */
+        const char *server_end = strchr(path_copy + 2, '/');
+        if (!server_end || server_end == path_copy + 2 || !server_end[1] || server_end[1] == '/') {
+            errno = EINVAL;
+            goto error;
+        }
+        const char *share_end = strchr(server_end + 1, '/');
+        if (!share_end) {
+            int exists = access(path_copy, F_OK);
+            free(path_copy);
+            return exists;
+        }
+        first = (size_t)(share_end - path_copy) + 1;
+    } else if (path_len >= 2 && path_copy[1] == ':') {
+        if (path_len == 2) {
+            free(path_copy);
+            return 0;
+        }
+        first = 3;
+    }
+#endif
+    for (size_t i = first; i < path_len; i++) {
         if (path_copy[i] != '/')
             continue;
         path_copy[i] = '\0';
-        if (mkdir(path_copy, 0755) < 0 && errno != EEXIST)
+        if (make_directory(path_copy) < 0 && errno != EEXIST)
             goto error;
         path_copy[i] = '/';
     }
 
-    if (mkdir(path_copy, 0755) < 0) {
+    if (make_directory(path_copy) < 0) {
         if (errno != EEXIST)
             goto error;
 
@@ -68,6 +116,7 @@ static char *parent_dir(const char *path)
     return result;
 }
 
+#ifndef _WIN32
 static char *read_symlink_target(const char *path)
 {
     size_t capacity = 256;
@@ -132,6 +181,7 @@ char *fs_resolve_link_target(const char *path)
     errno = ELOOP;
     return NULL;
 }
+#endif
 
 struct write_target {
     char *old_content;
@@ -174,7 +224,7 @@ static int inspect_write_target(const char *path, struct write_target *target, c
 static char *make_write_diff(const char *path, const char *old_content, size_t old_content_len,
                              const char *content, size_t content_len, int existed)
 {
-    int absolute_path = path[0] == '/';
+    int absolute_path = path_absolute(path);
     char *old_label = !existed        ? xstrdup("/dev/null")
                       : absolute_path ? xstrdup(path)
                                       : xasprintf("a/%s", path);
@@ -199,7 +249,12 @@ static char *stage_write(const char *parent, const char *content, size_t content
     char *temp_path = path_join(parent, ".hax-write-XXXXXX");
     const char *operation = "mkstemp";
     int saved_errno;
+#ifdef _WIN32
+    /* A replacement must stay private until ReplaceFile transfers the original DACL. */
+    int fd = win_mkstemp(temp_path, mode != 0);
+#else
     int fd = mkstemp(temp_path);
+#endif
     if (fd < 0) {
         saved_errno = errno;
         goto out;
@@ -209,10 +264,12 @@ static char *stage_write(const char *parent, const char *content, size_t content
     if (fd_write_all(fd, content, content_len) < 0)
         goto error;
 
+#ifndef _WIN32
     /* Restore set-ID bits cleared by write(2), and permissions masked by umask at creation. */
     operation = "chmod";
     if (fchmod(fd, mode) < 0)
         goto error;
+#endif
     if (sync_file) {
         /* Surface delayed-allocation failures before replacing the destination. */
         operation = "fsync";
@@ -275,10 +332,18 @@ char *fs_write_with_diff(const char *path, const char *content, size_t content_l
         goto out;
     }
 
+#ifdef _WIN32
+    target.mode = target.existed ? 0600 : 0;
+#endif
     temp_path = stage_write(parent, content, content_len, target.mode, 1, error);
     if (!temp_path)
         goto out;
-    if (rename(temp_path, target_path) < 0) {
+#ifdef _WIN32
+    int replaced = win_replace_project(temp_path, target_path, target.existed);
+#else
+    int replaced = rename(temp_path, target_path);
+#endif
+    if (replaced < 0) {
         *error = xasprintf("rename to %s: %s", target_path, strerror(errno));
         unlink(temp_path);
         goto out;
@@ -343,6 +408,7 @@ out:
     return result;
 }
 
+#ifndef _WIN32
 static int is_executable_file(const char *path)
 {
     struct stat st;
@@ -380,6 +446,8 @@ char *fs_which(const char *name)
         entry = separator + 1;
     }
 }
+
+#endif
 
 char *fs_shell_head(const char *shell_cmd)
 {

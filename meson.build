@@ -1,5 +1,5 @@
 project('hax', 'c',
-    version: '0.7.0',
+    version: '0.7.0+x1',
     license: 'MIT',
     default_options: [
         'c_std=c11',
@@ -16,7 +16,16 @@ project('hax', 'c',
 #
 # _XOPEN_SOURCE=700 (SUSv4: POSIX 2008 + XSI) is what exposes realpath() on glibc; _POSIX_C_SOURCE
 # alone doesn't.
-if host_machine.system() == 'linux'
+windows = host_machine.system() == 'windows'
+if windows
+    add_project_arguments(
+        '-D_WIN32_WINNT=0x0A00', '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX',
+        '-D_FILE_OFFSET_BITS=64', '-D__USE_MINGW_ANSI_STDIO=1', '-D_POSIX_C_SOURCE=200809L',
+        '-include', meson.project_source_root() / 'src/windows/compat.h',
+        language: 'c',
+    )
+    add_project_link_arguments('-static', language: 'c')
+elif host_machine.system() == 'linux'
     add_project_arguments(
         '-D_POSIX_C_SOURCE=200809L',
         '-D_XOPEN_SOURCE=700',
@@ -104,7 +113,6 @@ sources = files(
     'src/select.c',
     'src/session.c',
     'src/session_picker.c',
-    'src/session_prune.c',
     'src/slash.c',
     'src/tool_schema.c',
     'src/trace.c',
@@ -156,25 +164,18 @@ sources = files(
     'src/render/tool_render.c',
 
     'src/system/bg_job.c',
-    'src/system/browser.c',
     'src/system/clock.c',
     'src/system/fd.c',
     'src/system/fs.c',
     'src/system/git.c',
-    'src/system/keepawake.c',
-    'src/system/locale.c',
-    'src/system/os.c',
     'src/system/path.c',
     'src/system/rand.c',
-    'src/system/spawn.c',
     'src/system/tempfiles.c',
 
-    'src/terminal/clipboard.c',
     'src/terminal/escape.c',
     'src/terminal/focus.c',
     'src/terminal/input.c',
     'src/terminal/input_core.c',
-    'src/terminal/interrupt.c',
     'src/terminal/live_region.c',
     'src/terminal/notify.c',
     'src/terminal/picker.c',
@@ -201,18 +202,16 @@ sources = files(
     'src/text/utf8_sanitize.c',
     'src/text/width.c',
 
-    'src/tools/bash.c',
-    'src/tools/bash_cd_strip.c',
-    'src/tools/bash_classify.c',
-    'src/tools/bash_env.c',
-    'src/tools/bash_output.c',
-    'src/tools/bash_process.c',
-    'src/tools/bash_shell.c',
     'src/tools/edit.c',
     'src/tools/image_sniff.c',
     'src/tools/output_cap.c',
     'src/tools/path_preprocess.c',
     'src/tools/read.c',
+    'src/tools/shell.c',
+    'src/tools/shell_env.c',
+    'src/tools/shell_output.c',
+    'src/tools/shell_process.c',
+    'src/tools/shell_tool.c',
     'src/tools/task_registry.c',
     'src/tools/task_wait.c',
     'src/tools/write.c',
@@ -224,6 +223,42 @@ sources = files(
     'src/transport/retry.c',
     'src/transport/sse.c',
 )
+
+platform_deps = []
+resources = []
+if windows
+    resources = import('windows').compile_resources('src/windows/hax.rc',
+        include_directories: include_directories('src/windows'),
+        depend_files: files('src/windows/hax.manifest'),
+    )
+    sources += files(
+        'src/text/glob.c',
+        'src/windows/clipboard.c',
+        'src/windows/console.c',
+        'src/windows/files.c',
+        'src/windows/platform.c',
+        'src/windows/powershell_classify.c',
+        'src/windows/process.c',
+    )
+    foreach name : ['advapi32', 'bcrypt', 'shell32', 'user32', 'ws2_32', 'winpthread']
+        platform_deps += meson.get_compiler('c').find_library(name)
+    endforeach
+else
+    sources += files(
+        'src/session_prune.c',
+        'src/system/browser.c',
+        'src/system/keepawake.c',
+        'src/system/locale.c',
+        'src/system/os.c',
+        'src/system/spawn.c',
+        'src/terminal/clipboard.c',
+        'src/terminal/interrupt.c',
+        'src/terminal/raw.c',
+        'src/tools/posix_cd_strip.c',
+        'src/tools/posix_classify.c',
+        'src/tools/posix_process.c',
+    )
+endif
 
 # FreeBSD defines `environ` in each executable's startup code, so a shared library that reads it
 # links only with undefined symbols allowed.
@@ -240,7 +275,7 @@ hax_lib_dir = get_option('libdir') / 'hax'
 hax_lib = library('hax_lib',
     sources,
     version_h,
-    dependencies: [libcurl, jansson, threads, libm],
+    dependencies: [libcurl, jansson, threads, libm] + platform_deps,
     override_options: environ_lib_options,
     install: shared,
     install_dir: hax_lib_dir,
@@ -262,10 +297,16 @@ hax_dep = declare_dependency(link_with: hax_lib, dependencies: hax_lib_deps)
 
 hax_exe = executable('hax',
     'src/main.c',
+    resources,
     dependencies: [hax_dep],
     install: true,
     install_rpath: shared ? get_option('prefix') / hax_lib_dir : '',
 )
+
+if windows
+    # The Unix test harness and man-page installation require a POSIX host.
+    subdir_done()
+endif
 
 python = import('python').find_installation()
 

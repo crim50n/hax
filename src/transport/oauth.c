@@ -3,15 +3,25 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <curl/curl.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define socket_close closesocket
+#define socket_poll  WSAPoll
+#else
+#include <poll.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 /* struct timeval for SO_RCVTIMEO; not every libc leaks it through the socket headers. */
 #include <sys/time.h> // IWYU pragma: keep
+#define socket_close close
+#define socket_poll  poll
+#endif
 
 #include "xalloc.h"
 #include "system/clock.h"
@@ -115,19 +125,43 @@ char *oauth_query_param(const char *query, const char *key)
 /* ---------- loopback listener ---------- */
 
 struct oauth_listener {
-    int fds[2];
+    curl_socket_t fds[2];
     size_t n_fds;
 };
 
-static int bind_loopback(int family, int port)
+static int socket_interrupted(void)
 {
-    int fd = socket(family, SOCK_STREAM, 0);
-    if (fd < 0)
-        return -1;
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEINTR;
+#else
+    return errno == EINTR;
+#endif
+}
+
+static int socket_would_block(void)
+{
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK;
+#endif
+}
+
+static curl_socket_t bind_loopback(int family, int port)
+{
+    curl_socket_t fd = socket(family, SOCK_STREAM, 0);
+    if (fd == CURL_SOCKET_BAD)
+        return CURL_SOCKET_BAD;
     int one = 1;
+#ifdef _WIN32
+    SetHandleInformation((HANDLE)fd, HANDLE_FLAG_INHERIT, 0);
+    /* Winsock's SO_REUSEADDR allows another process to bind an active port. */
+    setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&one, sizeof(one));
+#else
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     /* Allow rebinding through a previous login's TIME_WAIT; an active listener still refuses. */
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+#endif
 
     int bound;
     if (family == AF_INET) {
@@ -143,20 +177,25 @@ static int bind_loopback(int family, int port)
         addr.sin6_family = AF_INET6;
         addr.sin6_port = htons((uint16_t)port);
         addr.sin6_addr = in6addr_loopback;
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&one, sizeof(one));
         bound = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
     }
     if (bound != 0 || listen(fd, 8) != 0) {
         /* Callers classify the failure (EADDRINUSE vs unsupported); close must not clobber it. */
+#ifdef _WIN32
+        int error = WSAGetLastError();
+        int saved_errno = error == WSAEADDRINUSE || error == WSAEACCES ? EADDRINUSE : EIO;
+#else
         int saved_errno = errno;
-        close(fd);
+#endif
+        socket_close(fd);
         errno = saved_errno;
-        return -1;
+        return CURL_SOCKET_BAD;
     }
     return fd;
 }
 
-static int bound_port_of(int fd)
+static int bound_port_of(curl_socket_t fd)
 {
     struct sockaddr_storage storage;
     socklen_t storage_len = sizeof(storage);
@@ -180,23 +219,23 @@ struct oauth_listener *oauth_listener_open(const int *ports, size_t n_ports, int
      * candidate carries such a conflict. */
     for (int require_v6 = 1; require_v6 >= 0; require_v6--) {
         for (size_t i = 0; i < n_ports; i++) {
-            int fd4 = bind_loopback(AF_INET, ports[i]);
-            if (fd4 < 0)
+            curl_socket_t fd4 = bind_loopback(AF_INET, ports[i]);
+            if (fd4 == CURL_SOCKET_BAD)
                 continue;
             int port = bound_port_of(fd4);
             if (port <= 0) {
-                close(fd4);
+                socket_close(fd4);
                 continue;
             }
 
-            int fd6 = bind_loopback(AF_INET6, port);
-            if (fd6 < 0 && require_v6 && errno == EADDRINUSE) {
-                close(fd4);
+            curl_socket_t fd6 = bind_loopback(AF_INET6, port);
+            if (fd6 == CURL_SOCKET_BAD && require_v6 && errno == EADDRINUSE) {
+                socket_close(fd4);
                 continue;
             }
             struct oauth_listener *listener = xcalloc(1, sizeof(*listener));
             listener->fds[listener->n_fds++] = fd4;
-            if (fd6 >= 0)
+            if (fd6 != CURL_SOCKET_BAD)
                 listener->fds[listener->n_fds++] = fd6;
             if (bound_port)
                 *bound_port = port;
@@ -211,11 +250,12 @@ void oauth_listener_close(struct oauth_listener *listener)
     if (!listener)
         return;
     for (size_t i = 0; i < listener->n_fds; i++)
-        close(listener->fds[i]);
+        socket_close(listener->fds[i]);
     free(listener);
 }
 
-static void send_response(int fd, const char *status_line, const char *title, const char *message)
+static void send_response(curl_socket_t fd, const char *status_line, const char *title,
+                          const char *message)
 {
     char *html = xasprintf(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>hax — %s</title></head>"
@@ -237,7 +277,7 @@ static void send_response(int fd, const char *status_line, const char *title, co
     while (remaining > 0) {
         ssize_t count = send(fd, cursor, remaining, MSG_NOSIGNAL);
         if (count <= 0) {
-            if (count < 0 && errno == EINTR)
+            if (count < 0 && socket_interrupted())
                 continue;
             break;
         }
@@ -268,13 +308,17 @@ static int state_matches(const char *expected, const char *redirect_state)
     return redirect_state[expected_len] == '\0' || redirect_state[expected_len] == '.';
 }
 
-static enum connection_verdict handle_connection(int fd, const char *path, const char *state,
-                                                 long deadline_ms, http_tick_cb tick,
-                                                 void *tick_user, char **code_out,
-                                                 char **detail_out)
+static enum connection_verdict handle_connection(curl_socket_t fd, const char *path,
+                                                 const char *state, int64_t deadline_ms,
+                                                 http_tick_cb tick, void *tick_user,
+                                                 char **code_out, char **detail_out)
 {
+#ifdef _WIN32
+    DWORD io_timeout = OAUTH_IO_TIMEOUT_S * 1000;
+#else
     struct timeval io_timeout = {.tv_sec = OAUTH_IO_TIMEOUT_S};
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &io_timeout, sizeof(io_timeout));
+#endif
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&io_timeout, sizeof(io_timeout));
 #ifdef SO_NOSIGPIPE
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -284,9 +328,14 @@ static enum connection_verdict handle_connection(int fd, const char *path, const
      * reset the connection before the browser sees the response. Poll in short slices rather
      * than using a receive timeout, which would bound each recv, not the request — a dribbling
      * sender could pin the login past `tick` and the deadline. */
+#ifdef _WIN32
+    u_long nonblocking = 1;
+    ioctlsocket(fd, FIONBIO, &nonblocking);
+#else
     int fd_flags = fcntl(fd, F_GETFL, 0);
     fcntl(fd, F_SETFL, fd_flags | O_NONBLOCK);
-    long read_deadline_ms = monotonic_ms() + OAUTH_IO_TIMEOUT_S * 1000L;
+#endif
+    int64_t read_deadline_ms = monotonic_ms() + OAUTH_IO_TIMEOUT_S * 1000L;
     if (read_deadline_ms > deadline_ms)
         read_deadline_ms = deadline_ms;
     char request[OAUTH_REQUEST_CAP];
@@ -294,21 +343,21 @@ static enum connection_verdict handle_connection(int fd, const char *path, const
     for (;;) {
         if (tick && tick(tick_user))
             return CONNECTION_CANCELLED;
-        long remaining_ms = read_deadline_ms - monotonic_ms();
+        int64_t remaining_ms = read_deadline_ms - monotonic_ms();
         if (remaining_ms <= 0)
             return CONNECTION_IGNORED;
 
         struct pollfd pfd = {.fd = fd, .events = POLLIN};
         int slice_ms = remaining_ms < OAUTH_POLL_SLICE_MS ? (int)remaining_ms : OAUTH_POLL_SLICE_MS;
-        int ready = poll(&pfd, 1, slice_ms);
-        if (ready < 0 && errno != EINTR)
+        int ready = socket_poll(&pfd, 1, slice_ms);
+        if (ready < 0 && !socket_interrupted())
             return CONNECTION_IGNORED;
         if (ready <= 0)
             continue;
 
         ssize_t count = recv(fd, request + request_len, sizeof(request) - 1 - request_len, 0);
         if (count < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+            if (socket_interrupted() || socket_would_block())
                 continue;
             return CONNECTION_IGNORED;
         }
@@ -321,7 +370,12 @@ static enum connection_verdict handle_connection(int fd, const char *path, const
     }
     request[request_len] = '\0';
     /* Sends block again, bounded by the send timeout. */
+#ifdef _WIN32
+    nonblocking = 0;
+    ioctlsocket(fd, FIONBIO, &nonblocking);
+#else
     fcntl(fd, F_SETFL, fd_flags);
+#endif
 
     char *request_path = NULL;
     char *query = NULL;
@@ -369,7 +423,7 @@ static enum connection_verdict handle_connection(int fd, const char *path, const
 }
 
 enum oauth_redirect_result oauth_listener_wait(struct oauth_listener *listener, const char *path,
-                                               const char *state, long deadline_ms,
+                                               const char *state, int64_t deadline_ms,
                                                http_tick_cb tick, void *tick_user, char **code_out,
                                                char **detail_out)
 {
@@ -378,7 +432,7 @@ enum oauth_redirect_result oauth_listener_wait(struct oauth_listener *listener, 
     for (;;) {
         if (tick && tick(tick_user))
             return OAUTH_REDIRECT_CANCELLED;
-        long remaining_ms = deadline_ms - monotonic_ms();
+        int64_t remaining_ms = deadline_ms - monotonic_ms();
         if (remaining_ms <= 0)
             return OAUTH_REDIRECT_TIMEOUT;
 
@@ -389,9 +443,9 @@ enum oauth_redirect_result oauth_listener_wait(struct oauth_listener *listener, 
             pfds[i].revents = 0;
         }
         int slice_ms = remaining_ms < OAUTH_POLL_SLICE_MS ? (int)remaining_ms : OAUTH_POLL_SLICE_MS;
-        int ready = poll(pfds, (nfds_t)listener->n_fds, slice_ms);
+        int ready = socket_poll(pfds, (unsigned int)listener->n_fds, slice_ms);
         if (ready < 0) {
-            if (errno == EINTR)
+            if (socket_interrupted())
                 continue;
             return OAUTH_REDIRECT_ERROR;
         }
@@ -399,13 +453,17 @@ enum oauth_redirect_result oauth_listener_wait(struct oauth_listener *listener, 
         for (size_t i = 0; i < listener->n_fds; i++) {
             if (!(pfds[i].revents & POLLIN))
                 continue;
-            int conn_fd = accept(listener->fds[i], NULL, NULL);
-            if (conn_fd < 0)
+            curl_socket_t conn_fd = accept(listener->fds[i], NULL, NULL);
+            if (conn_fd == CURL_SOCKET_BAD)
                 continue;
+#ifdef _WIN32
+            SetHandleInformation((HANDLE)conn_fd, HANDLE_FLAG_INHERIT, 0);
+#else
             fcntl(conn_fd, F_SETFD, FD_CLOEXEC);
+#endif
             enum connection_verdict verdict = handle_connection(
                 conn_fd, path, state, deadline_ms, tick, tick_user, code_out, detail_out);
-            close(conn_fd);
+            socket_close(conn_fd);
             if (verdict == CONNECTION_CODE)
                 return OAUTH_REDIRECT_CODE;
             if (verdict == CONNECTION_DENIED)

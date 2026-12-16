@@ -7,6 +7,17 @@
 #include "buf.h"
 #include "xalloc.h"
 
+int path_absolute(const char *path)
+{
+#ifdef _WIN32
+    if (path[0] && path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+        return 1;
+    if (path[0] == '\\' && path[1] == '\\')
+        return 1;
+#endif
+    return path[0] == '/';
+}
+
 static size_t path_len_without_trailing_slashes(const char *path)
 {
     size_t len = strlen(path);
@@ -94,7 +105,7 @@ static int path_has_parent_component(const char *path)
 
 char *path_relativize(const char *path, const char *cwd)
 {
-    if (!path || !cwd || path[0] != '/' || cwd[0] != '/')
+    if (!path || !cwd || !path_absolute(path) || !path_absolute(cwd))
         return NULL;
     if (path_has_parent_component(path))
         return NULL;
@@ -119,6 +130,19 @@ int path_climb_to_parent(char *dir)
     char *slash = strrchr(dir, '/');
     if (!slash)
         return 0;
+#ifdef _WIN32
+    if (dir[0] == '/' && dir[1] == '/') {
+        const char *server_end = strchr(dir + 2, '/');
+        if (!server_end || slash <= server_end)
+            return 0;
+    }
+    if (slash == dir + 2 && dir[1] == ':') {
+        if (!slash[1])
+            return 0;
+        slash[1] = '\0';
+        return 1;
+    }
+#endif
     if (slash == dir) {
         if (dir[1] == '\0')
             return 0;

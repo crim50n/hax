@@ -16,46 +16,46 @@
 #include "system/fs.h"
 #include "system/tempfiles.h"
 #include "terminal/interrupt.h"
-#include "tools/bash_env.h"
-#include "tools/bash_fixtures.h"
 #include "tools/output_cap.h"
+#include "tools/shell_env.h"
+#include "tools/shell_fixtures.h"
 
-static char *call_bash(const char *escaped_command)
+static char *call_shell(const char *escaped_command)
 {
     char *args = xasprintf("{\"command\":\"%s\"}", escaped_command);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     return out;
 }
 
 /* Runs a command emitting one line of `bytes` 'x' characters, with no trailing newline. A printf
  * field width keeps the generator POSIX: `head -c` is a GNU/BSD extension that OpenBSD lacks. */
-static char *call_bash_long_line(size_t bytes)
+static char *call_shell_long_line(size_t bytes)
 {
     char *command = xasprintf("printf '%%%zus' '' | tr ' ' x", bytes);
-    char *out = call_bash(command);
+    char *out = call_shell(command);
     free(command);
     return out;
 }
 
-static char *call_bash_streamed(const char *escaped_command, struct display_capture *capture)
+static char *call_shell_streamed(const char *escaped_command, struct display_capture *capture)
 {
     char *args = xasprintf("{\"command\":\"%s\"}", escaped_command);
     struct tool_run_ctx ctx = {.display = append_display, .display_data = capture};
-    char *out = TOOL_BASH.run(args, &ctx);
+    char *out = TOOL_SHELL.run(args, &ctx);
     free(args);
     return out;
 }
 
 /* A latched abort kills the command and reports the cut through both the output marker and the run
  * context's interrupted provenance. */
-static void test_bash_interrupt_sets_provenance(void)
+static void test_shell_interrupt_sets_provenance(void)
 {
     interrupt_install_request_signal_handlers();
     raise(SIGINT); /* the request handler only latches; the run's next poll observes it */
 
     struct tool_run_ctx ctx = {0};
-    char *out = TOOL_BASH.run("{\"command\":\"sleep 5\"}", &ctx);
+    char *out = TOOL_SHELL.run("{\"command\":\"sleep 5\"}", &ctx);
     interrupt_clear_requests();
 
     EXPECT(ctx.interrupted);
@@ -63,98 +63,98 @@ static void test_bash_interrupt_sets_provenance(void)
     free(out);
 }
 
-static void test_bash_invalid_json(void)
+static void test_shell_invalid_json(void)
 {
-    char *out = TOOL_BASH.run("not json", NULL);
+    char *out = TOOL_SHELL.run("not json", NULL);
     EXPECT(strstr(out, "invalid arguments") != NULL);
     free(out);
 }
 
-static void test_bash_missing_command(void)
+static void test_shell_missing_command(void)
 {
-    char *out = TOOL_BASH.run("{}", NULL);
+    char *out = TOOL_SHELL.run("{}", NULL);
     EXPECT(strstr(out, "missing 'command'") != NULL);
     free(out);
 }
 
-static void test_bash_stdout(void)
+static void test_shell_stdout(void)
 {
-    char *out = call_bash("echo hello");
+    char *out = call_shell("echo hello");
     EXPECT_STR_EQ(out, "hello\n");
     free(out);
 }
 
-static void test_bash_stderr_merged(void)
+static void test_shell_stderr_merged(void)
 {
-    char *out = call_bash("echo err 1>&2");
+    char *out = call_shell("echo err 1>&2");
     EXPECT_STR_EQ(out, "err\n");
     free(out);
 }
 
-static void test_bash_exit_code(void)
+static void test_shell_exit_code(void)
 {
-    char *out = call_bash("false");
+    char *out = call_shell("false");
     EXPECT(strstr(out, "[exit 1]") != NULL);
     free(out);
 }
 
-static void test_bash_signal(void)
+static void test_shell_signal(void)
 {
-    char *out = call_bash("kill -TERM $$");
+    char *out = call_shell("kill -TERM $$");
     EXPECT(strstr(out, "[signal 15]") != NULL);
     free(out);
 }
 
-static void test_bash_no_output(void)
+static void test_shell_no_output(void)
 {
-    char *out = call_bash("true");
+    char *out = call_shell("true");
     EXPECT_STR_EQ(out, "(no output)");
     free(out);
 }
 
-static void test_bash_stdin_detached(void)
+static void test_shell_stdin_detached(void)
 {
     time_t t0 = time(NULL);
-    char *out = call_bash("cat");
+    char *out = call_shell("cat");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 3);
     EXPECT_STR_EQ(out, "(no output)");
     free(out);
 }
 
-static void test_bash_clean_exit_after_closing_output(void)
+static void test_shell_clean_exit_after_closing_output(void)
 {
     /* Pipe EOF arrives while the shell still runs; the exit must not be reported as a kill. */
-    char *out = call_bash("exec >&- 2>&-; sleep 0.05");
+    char *out = call_shell("exec >&- 2>&-; sleep 0.05");
     EXPECT_STR_EQ(out, "(no output)");
     free(out);
 }
 
-static void test_bash_dev_tty_does_not_hang(void)
+static void test_shell_dev_tty_does_not_hang(void)
 {
     /* The child has no controlling terminal, so direct /dev/tty reads must fail promptly. */
     time_t t0 = time(NULL);
-    char *out = call_bash("stty sane </dev/tty 2>&1; cat /dev/tty 2>&1; echo done");
+    char *out = call_shell("stty sane </dev/tty 2>&1; cat /dev/tty 2>&1; echo done");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 3);
     EXPECT(strstr(out, "done") != NULL);
     free(out);
 }
 
-static void test_bash_background_job_does_not_hang(void)
+static void test_shell_background_job_does_not_hang(void)
 {
     time_t t0 = time(NULL);
-    char *out = call_bash("echo spawned; sleep 30 &");
+    char *out = call_shell("echo spawned; sleep 30 &");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 3);
     EXPECT(strstr(out, "spawned") != NULL);
     free(out);
 }
 
-static void test_bash_foreground_infinite_writer_caps(void)
+static void test_shell_foreground_infinite_writer_caps(void)
 {
     time_t t0 = time(NULL);
-    char *out = call_bash("yes foo");
+    char *out = call_shell("yes foo");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 3);
     EXPECT(strstr(out, "[output truncated") != NULL);
@@ -164,11 +164,11 @@ static void test_bash_foreground_infinite_writer_caps(void)
     free(out);
 }
 
-static void test_bash_timeout_kills_process_tree(void)
+static void test_shell_timeout_kills_process_tree(void)
 {
     setenv("HAX_BASH_TIMEOUT", "30ms", 1);
     time_t t0 = time(NULL);
-    char *out = call_bash("sleep 30");
+    char *out = call_shell("sleep 30");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 30ms]") != NULL);
@@ -178,20 +178,20 @@ static void test_bash_timeout_kills_process_tree(void)
     unsetenv("HAX_BASH_TIMEOUT");
 }
 
-static void test_bash_per_call_timeout_overrides_env(void)
+static void test_shell_per_call_timeout_overrides_env(void)
 {
     setenv("HAX_BASH_TIMEOUT", "10ms", 1);
-    char *out = TOOL_BASH.run("{\"command\":\"sleep 0.05\",\"timeout_seconds\":60}", NULL);
+    char *out = TOOL_SHELL.run("{\"command\":\"sleep 0.05\",\"timeout_seconds\":60}", NULL);
     EXPECT(strstr(out, "[timed out") == NULL);
     free(out);
     unsetenv("HAX_BASH_TIMEOUT");
 }
 
-static void test_bash_per_call_timeout_clamped_to_max(void)
+static void test_shell_per_call_timeout_clamped_to_max(void)
 {
     setenv("HAX_BASH_TIMEOUT_MAX", "30ms", 1);
     time_t t0 = time(NULL);
-    char *out = TOOL_BASH.run("{\"command\":\"sleep 30\",\"timeout_seconds\":9999}", NULL);
+    char *out = TOOL_SHELL.run("{\"command\":\"sleep 30\",\"timeout_seconds\":9999}", NULL);
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 30ms]") != NULL);
@@ -199,11 +199,11 @@ static void test_bash_per_call_timeout_clamped_to_max(void)
     unsetenv("HAX_BASH_TIMEOUT_MAX");
 }
 
-static void test_bash_timeout_graceful_sigterm(void)
+static void test_shell_timeout_graceful_sigterm(void)
 {
     setenv("HAX_BASH_TIMEOUT", "30ms", 1);
     time_t t0 = time(NULL);
-    char *out = call_bash("sleep 30");
+    char *out = call_shell("sleep 30");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 30ms]") != NULL);
@@ -211,12 +211,12 @@ static void test_bash_timeout_graceful_sigterm(void)
     unsetenv("HAX_BASH_TIMEOUT");
 }
 
-static void test_bash_timeout_escalates_to_sigkill(void)
+static void test_shell_timeout_escalates_to_sigkill(void)
 {
     setenv("HAX_BASH_TIMEOUT", "30ms", 1);
     setenv("HAX_BASH_TIMEOUT_GRACE", "30ms", 1);
     time_t t0 = time(NULL);
-    char *out = call_bash("trap '' TERM; while :; do :; done");
+    char *out = call_shell("trap '' TERM; while :; do :; done");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 30ms]") != NULL);
@@ -225,7 +225,7 @@ static void test_bash_timeout_escalates_to_sigkill(void)
     unsetenv("HAX_BASH_TIMEOUT_GRACE");
 }
 
-static void test_bash_timeout_grace_allows_cleanup(void)
+static void test_shell_timeout_grace_allows_cleanup(void)
 {
 #if (defined(T_ASAN) || defined(T_TSAN)) && defined(__APPLE__)
     /* Reproducible with a sanitized parent and a plain pipe alone, no hax code involved. */
@@ -241,7 +241,7 @@ static void test_bash_timeout_grace_allows_cleanup(void)
     setenv("HAX_BASH_TIMEOUT_GRACE", "500ms", 1);
     setenv("HAX_BASH_TRANSITION_MIN_BYTES", "6", 1); /* "armed\n" */
     char *out =
-        call_bash("trap 'sleep 0.05; echo cleaned; exit' TERM; sh -c 'echo armed; exec sleep 30'");
+        call_shell("trap 'sleep 0.05; echo cleaned; exit' TERM; sh -c 'echo armed; exec sleep 30'");
     EXPECT(strstr(out, "cleaned") != NULL);
     EXPECT(strstr(out, "[timed out") != NULL);
     free(out);
@@ -250,12 +250,12 @@ static void test_bash_timeout_grace_allows_cleanup(void)
     unsetenv("HAX_BASH_TIMEOUT_GRACE");
 }
 
-static void test_bash_timeout_grace_disabled(void)
+static void test_shell_timeout_grace_disabled(void)
 {
     setenv("HAX_BASH_TIMEOUT", "30ms", 1);
     setenv("HAX_BASH_TIMEOUT_GRACE", "0", 1);
     time_t t0 = time(NULL);
-    char *out = call_bash("trap '' TERM; while :; do :; done");
+    char *out = call_shell("trap '' TERM; while :; do :; done");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 30ms]") != NULL);
@@ -264,13 +264,13 @@ static void test_bash_timeout_grace_disabled(void)
     unsetenv("HAX_BASH_TIMEOUT_GRACE");
 }
 
-static void test_bash_timeout_no_grace_short_timeout(void)
+static void test_shell_timeout_no_grace_short_timeout(void)
 {
     /* A direct SIGKILL must work even if the parent signals before the child completes setsid(). */
     setenv("HAX_BASH_TIMEOUT", "1ms", 1);
     setenv("HAX_BASH_TIMEOUT_GRACE", "0", 1);
     time_t t0 = time(NULL);
-    char *out = call_bash("sleep 30");
+    char *out = call_shell("sleep 30");
     time_t elapsed = time(NULL) - t0;
     EXPECT(elapsed < 2);
     EXPECT(strstr(out, "[timed out after 1ms]") != NULL);
@@ -279,7 +279,7 @@ static void test_bash_timeout_no_grace_short_timeout(void)
     unsetenv("HAX_BASH_TIMEOUT_GRACE");
 }
 
-static void test_bash_timeout_grace_no_escape_via_pipe_close(void)
+static void test_shell_timeout_grace_no_escape_via_pipe_close(void)
 {
     /* The descendant closes the output pipe during its TERM handler; its recorded process group
      * must still be gone when the grace period expires. "armed" prints only after the pgid write
@@ -298,7 +298,7 @@ static void test_bash_timeout_grace_no_escape_via_pipe_close(void)
                           "echo armed; sleep 30) & wait",
                           path);
     char *args = xasprintf("{\"command\":\"%s\"}", cmd);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     free(cmd);
     EXPECT(strstr(out, "[timed out") != NULL);
@@ -335,7 +335,7 @@ static void test_bash_timeout_grace_no_escape_via_pipe_close(void)
     unsetenv("HAX_BASH_TIMEOUT_GRACE");
 }
 
-static void test_bash_redirected_background_job_does_not_leak(void)
+static void test_shell_redirected_background_job_does_not_leak(void)
 {
     /* A redirected background process does not hold the output pipe open, so verify it is still
      * killed when the shell exits. */
@@ -346,7 +346,7 @@ static void test_bash_redirected_background_job_does_not_leak(void)
 
     char *cmd = xasprintf("nohup sleep 30 >/dev/null 2>&1 & echo $! > %s", path);
     char *args = xasprintf("{\"command\":\"%s\"}", cmd);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     free(cmd);
     free(out);
@@ -376,33 +376,33 @@ static void test_bash_redirected_background_job_does_not_leak(void)
     EXPECT(!alive);
 }
 
-static void test_bash_timeout_huge_does_not_overflow(void)
+static void test_shell_timeout_huge_does_not_overflow(void)
 {
     setenv("HAX_BASH_TIMEOUT", "9223372036854775000ms", 1);
-    char *out = call_bash("echo hi");
+    char *out = call_shell("echo hi");
     EXPECT_STR_EQ(out, "hi\n");
     free(out);
     unsetenv("HAX_BASH_TIMEOUT");
 }
 
-static void test_bash_per_call_timeout_invalid(void)
+static void test_shell_per_call_timeout_invalid(void)
 {
-    char *out = TOOL_BASH.run("{\"command\":\"true\",\"timeout_seconds\":0}", NULL);
+    char *out = TOOL_SHELL.run("{\"command\":\"true\",\"timeout_seconds\":0}", NULL);
     EXPECT(strstr(out, "'timeout_seconds' must be >= 1") != NULL);
     free(out);
 
-    out = TOOL_BASH.run("{\"command\":\"true\",\"timeout_seconds\":-5}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"true\",\"timeout_seconds\":-5}", NULL);
     EXPECT(strstr(out, "'timeout_seconds' must be >= 1") != NULL);
     free(out);
 
-    out = TOOL_BASH.run("{\"command\":\"true\",\"timeout_seconds\":\"30\"}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"true\",\"timeout_seconds\":\"30\"}", NULL);
     EXPECT(strstr(out, "'timeout_seconds' must be an integer") != NULL);
     free(out);
 }
 
-static void test_bash_head_tail_truncation(void)
+static void test_shell_head_tail_truncation(void)
 {
-    char *out = call_bash("echo HEAD; seq 1 20000; echo TAIL");
+    char *out = call_shell("echo HEAD; seq 1 20000; echo TAIL");
     char *head = strstr(out, "HEAD");
     char *marker = strstr(out, "[output truncated");
     char *tail = strstr(out, "TAIL");
@@ -420,11 +420,11 @@ static void test_bash_head_tail_truncation(void)
     free(out);
 }
 
-static void test_bash_head_kept_when_long_line_spans_gap(void)
+static void test_shell_head_kept_when_long_line_spans_gap(void)
 {
     /* A byte gap within one long line has no omitted whole lines, but the leading summary must
      * still survive. */
-    char *out = call_bash("echo SUMMARY; printf 'x%.0s' $(seq 1 60000)");
+    char *out = call_shell("echo SUMMARY; printf 'x%.0s' $(seq 1 60000)");
     char *head = strstr(out, "SUMMARY");
     char *marker = strstr(out, "[output truncated");
     EXPECT(head != NULL);
@@ -436,10 +436,10 @@ static void test_bash_head_kept_when_long_line_spans_gap(void)
     free(out);
 }
 
-static void test_bash_tail_only_fallback_uses_full_budget(void)
+static void test_shell_tail_only_fallback_uses_full_budget(void)
 {
     /* Without a complete head line, tail-only output should reclaim the full 2000-line budget. */
-    char *out = call_bash("printf 'X%.0s' $(seq 1 8000); echo; seq 1 5000");
+    char *out = call_shell("printf 'X%.0s' $(seq 1 8000); echo; seq 1 5000");
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "last 2000 of 5001 lines") != NULL);
     EXPECT(strstr(out, "last 1750 of") == NULL);
@@ -465,9 +465,9 @@ static char *extract_saved_path(const char *result)
     return path;
 }
 
-static void test_bash_saved_path_holds_full_output(void)
+static void test_shell_saved_path_holds_full_output(void)
 {
-    char *out = call_bash("echo HEAD; seq 1 20000; echo TAIL");
+    char *out = call_shell("echo HEAD; seq 1 20000; echo TAIL");
     char *path = extract_saved_path(out);
     EXPECT(path != NULL);
     if (path) {
@@ -490,9 +490,9 @@ static void test_bash_saved_path_holds_full_output(void)
     free(out);
 }
 
-static void test_bash_single_line_over_cap_keeps_body(void)
+static void test_shell_single_line_over_cap_keeps_body(void)
 {
-    char *out = call_bash("printf 'x%.0s' $(seq 1 60000)");
+    char *out = call_shell("printf 'x%.0s' $(seq 1 60000)");
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "saved to ") != NULL);
     /* Body must contain the line content, not just the marker. */
@@ -502,9 +502,9 @@ static void test_bash_single_line_over_cap_keeps_body(void)
     free(out);
 }
 
-static void test_bash_line_cap_triggers_spill(void)
+static void test_shell_line_cap_triggers_spill(void)
 {
-    char *out = call_bash("yes x | head -n 5000");
+    char *out = call_shell("yes x | head -n 5000");
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "saved to ") != NULL);
     /* Total-line count in the marker reflects the producer's 5000. */
@@ -512,21 +512,21 @@ static void test_bash_line_cap_triggers_spill(void)
     free(out);
 }
 
-static void test_bash_unterminated_final_line_triggers_spill(void)
+static void test_shell_unterminated_final_line_triggers_spill(void)
 {
     /* The unterminated final line is the 2001st logical line and must trigger truncation. */
-    char *out = call_bash("for i in $(seq 1 2000); do echo line$i; done; printf 'partial-no-nl'");
+    char *out = call_shell("for i in $(seq 1 2000); do echo line$i; done; printf 'partial-no-nl'");
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "saved to ") != NULL);
     free(out);
 }
 
-static void test_bash_mkstemp_failure_falls_back_to_mem(void)
+static void test_shell_mkstemp_failure_falls_back_to_mem(void)
 {
     /* If the spill file cannot be created, preserve the in-memory prefix and report that the
      * remainder is unavailable. */
     setenv("TMPDIR", "/no/such/hax-test-dir/", 1);
-    char *out = call_bash("seq 1 20000");
+    char *out = call_shell("seq 1 20000");
     EXPECT(strstr(out, "1\n") != NULL);
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "unavailable") != NULL);
@@ -535,10 +535,10 @@ static void test_bash_mkstemp_failure_falls_back_to_mem(void)
     unsetenv("TMPDIR");
 }
 
-static void test_bash_tail_keeps_line_at_window_boundary(void)
+static void test_shell_tail_keeps_line_at_window_boundary(void)
 {
     /* The tail window starts exactly at line 600 and must retain that complete boundary line. */
-    char *out = call_bash("for i in $(seq 0 1999); do printf '%-31s\\n' line$i; done");
+    char *out = call_shell("for i in $(seq 0 1999); do printf '%-31s\\n' line$i; done");
     EXPECT(strstr(out, "[output truncated") != NULL);
     /* The head slice comes first: its first line is line0. */
     const char *first = strstr(out, "line");
@@ -560,12 +560,12 @@ static void test_bash_tail_keeps_line_at_window_boundary(void)
     free(out);
 }
 
-static void test_bash_invalid_utf8_tmpdir_falls_back(void)
+static void test_shell_invalid_utf8_tmpdir_falls_back(void)
 {
     /* An invalid UTF-8 TMPDIR cannot be advertised to the model; the spill must use a valid
      * fallback path. */
     setenv("TMPDIR", "/tmp/hax-test-bad-\xff-XXXXXX-NOTREAL", 1);
-    char *out = call_bash("seq 1 20000");
+    char *out = call_shell("seq 1 20000");
     EXPECT(strstr(out, "[output truncated") != NULL);
     /* No raw 0xff in the result — both the validator (rejecting the env) and utf8_sanitize (defense
      * in depth) help here. */
@@ -596,10 +596,10 @@ static void test_bash_invalid_utf8_tmpdir_falls_back(void)
     unsetenv("TMPDIR");
 }
 
-static void test_bash_long_line_with_trailing_newline_keeps_body(void)
+static void test_shell_long_line_with_trailing_newline_keeps_body(void)
 {
     /* Alignment must not erase a long line when its only newline is the final byte. */
-    char *out = call_bash("printf 'x%.0s' $(seq 1 60000); printf '\\n'");
+    char *out = call_shell("printf 'x%.0s' $(seq 1 60000); printf '\\n'");
     EXPECT(strstr(out, "[output truncated") != NULL);
     /* Body must contain at least the line content tail, not be empty. 'xxxx' is a uniquely
      * identifiable run that's nowhere in the truncation marker. */
@@ -607,9 +607,9 @@ static void test_bash_long_line_with_trailing_newline_keeps_body(void)
     free(out);
 }
 
-static void test_bash_cleanup_unlinks_kept_files(void)
+static void test_shell_cleanup_unlinks_kept_files(void)
 {
-    char *out = call_bash("seq 1 20000");
+    char *out = call_shell("seq 1 20000");
     char *path = extract_saved_path(out);
     EXPECT(path != NULL);
     if (path) {
@@ -622,36 +622,36 @@ static void test_bash_cleanup_unlinks_kept_files(void)
     free(out);
 }
 
-static void test_bash_short_output_no_elision(void)
+static void test_shell_short_output_no_elision(void)
 {
-    char *out = call_bash("for i in 1 2 3 4 5; do echo line $i; done");
+    char *out = call_shell("for i in 1 2 3 4 5; do echo line $i; done");
     EXPECT(strstr(out, "bytes elided") == NULL);
     EXPECT(strstr(out, "[output truncated]") == NULL);
     EXPECT_STR_EQ(out, "line 1\nline 2\nline 3\nline 4\nline 5\n");
     free(out);
 }
 
-static void test_bash_caps_long_line(void)
+static void test_shell_caps_long_line(void)
 {
-    char *out = call_bash_long_line(OUTPUT_CAP_LINE_WIDTH + 2000);
+    char *out = call_shell_long_line(OUTPUT_CAP_LINE_WIDTH + 2000);
     EXPECT(strstr(out, "bytes elided") != NULL);
     EXPECT(strlen(out) < OUTPUT_CAP_LINE_WIDTH + 100);
     free(out);
 }
 
-static void test_bash_sanitizes_non_utf8(void)
+static void test_shell_sanitizes_non_utf8(void)
 {
     /* printf \377 produces an invalid UTF-8 byte which must be replaced. Octal, not \xff: POSIX
      * printf only mandates octal escapes and dash (Debian's /bin/sh) emits hex escapes literally.
      * Quadruple-backslash: C-literal → JSON → shell each eat one layer. */
-    char *out = call_bash("printf '\\\\377'");
+    char *out = call_shell("printf '\\\\377'");
     EXPECT(strstr(out, "\xEF\xBF\xBD") != NULL);
     free(out);
 }
 
-static void test_bash_binary_output_suppressed(void)
+static void test_shell_binary_output_suppressed(void)
 {
-    char *out = call_bash("printf 'BEFORE\\\\0AFTER'");
+    char *out = call_shell("printf 'BEFORE\\\\0AFTER'");
     EXPECT(strstr(out, "[binary output suppressed: ") != NULL);
     /* 12 bytes ("BEFORE\0AFTER") formats via format_byte_size as "12B". */
     EXPECT(strstr(out, "12B]") != NULL);
@@ -661,19 +661,19 @@ static void test_bash_binary_output_suppressed(void)
     free(out);
 }
 
-static void test_bash_binary_output_keeps_exit_footer(void)
+static void test_shell_binary_output_keeps_exit_footer(void)
 {
-    char *out = call_bash("printf 'BEFORE\\\\0AFTER'; exit 7");
+    char *out = call_shell("printf 'BEFORE\\\\0AFTER'; exit 7");
     EXPECT(strstr(out, "[binary output suppressed:") != NULL);
     EXPECT(strstr(out, "[exit 7]") != NULL);
     free(out);
 }
 
-static void test_bash_streamed_basic(void)
+static void test_shell_streamed_basic(void)
 {
     struct display_capture display_output = {0};
     buf_init(&display_output.buf);
-    char *out = call_bash_streamed("echo hello", &display_output);
+    char *out = call_shell_streamed("echo hello", &display_output);
     EXPECT_STR_EQ(out, "hello\n");
     EXPECT(display_output.buf.len > 0);
     EXPECT(strstr(display_output.buf.data, "hello") != NULL);
@@ -681,12 +681,12 @@ static void test_bash_streamed_basic(void)
     buf_free(&display_output.buf);
 }
 
-static void test_bash_streamed_binary_history_clean(void)
+static void test_shell_streamed_binary_history_clean(void)
 {
     /* Once any NUL is seen, canonical history contains only the binary marker and status. */
     struct display_capture display_output = {0};
     buf_init(&display_output.buf);
-    char *out = call_bash_streamed("printf 'BEFORE\\\\0AFTER'; exit 0", &display_output);
+    char *out = call_shell_streamed("printf 'BEFORE\\\\0AFTER'; exit 0", &display_output);
     EXPECT(strstr(out, "[binary output suppressed:") != NULL);
     EXPECT(strstr(out, "BEFORE") == NULL);
     EXPECT(strstr(out, "AFTER") == NULL);
@@ -695,14 +695,14 @@ static void test_bash_streamed_binary_history_clean(void)
     buf_free(&display_output.buf);
 }
 
-static void test_bash_streamed_binary_marker_isolated_from_escape(void)
+static void test_shell_streamed_binary_marker_isolated_from_escape(void)
 {
     /* A newline must abort an unterminated escape before the binary marker's opening bracket. */
     struct display_capture display_output = {0};
     buf_init(&display_output.buf);
     /* The delay separates reads so the escape reaches display before the later NUL. JSON supplies
      * the raw ESC byte portably. */
-    char *out = call_bash_streamed(
+    char *out = call_shell_streamed(
         "printf '\\u001b['; sleep 0.03; printf 'pad pad pad pad\\\\0bin'", &display_output);
     EXPECT(out != NULL);
     EXPECT(display_output.buf.data != NULL);
@@ -713,28 +713,28 @@ static void test_bash_streamed_binary_marker_isolated_from_escape(void)
     buf_free(&display_output.buf);
 }
 
-static void test_bash_stdout_is_not_a_tty(void)
+static void test_shell_stdout_is_not_a_tty(void)
 {
-    char *out = call_bash("[ -t 1 ] && echo TTY || echo NOTTY");
+    char *out = call_shell("[ -t 1 ] && echo TTY || echo NOTTY");
     EXPECT_STR_EQ(out, "NOTTY\n");
     free(out);
 }
 
-static void test_bash_stderr_is_not_a_tty(void)
+static void test_shell_stderr_is_not_a_tty(void)
 {
-    char *out = call_bash("[ -t 2 ] && echo TTY 1>&2 || echo NOTTY 1>&2");
+    char *out = call_shell("[ -t 2 ] && echo TTY 1>&2 || echo NOTTY 1>&2");
     EXPECT_STR_EQ(out, "NOTTY\n");
     free(out);
 }
 
-static void test_bash_lf_not_crlf(void)
+static void test_shell_lf_not_crlf(void)
 {
-    char *out = call_bash("printf 'a\\nb\\n'");
+    char *out = call_shell("printf 'a\\nb\\n'");
     EXPECT_STR_EQ(out, "a\nb\n");
     free(out);
 }
 
-static void test_bash_env_overrides(void)
+static void test_shell_env_overrides(void)
 {
     /* Contradicting parent values verify replacements; NO_COLOR, FORCE_COLOR, and MAKEFLAGS verify
      * passthrough. */
@@ -756,17 +756,18 @@ static void test_bash_env_overrides(void)
     setenv("TQDM_DISABLE", "0", 1);
     setenv("FORCE_COLOR", "1", 1);
     setenv("MAKEFLAGS", "-j8", 1);
-    char *out = call_bash("echo PAGER=$PAGER; echo GIT_PAGER=$GIT_PAGER; "
-                          "echo MANPAGER=$MANPAGER; echo SYSTEMD_PAGER=$SYSTEMD_PAGER; "
-                          "echo GH_PAGER=$GH_PAGER; "
-                          "echo GIT_EDITOR=$GIT_EDITOR; "
-                          "echo GIT_SEQUENCE_EDITOR=$GIT_SEQUENCE_EDITOR; "
-                          "echo VISUAL=$VISUAL; echo EDITOR=$EDITOR; "
-                          "echo TERM=$TERM; echo NO_COLOR=$NO_COLOR; echo COLORTERM=$COLORTERM; "
-                          "echo AI_AGENT=$AI_AGENT; echo GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT; "
-                          "echo PYTHONUNBUFFERED=$PYTHONUNBUFFERED; "
-                          "echo TQDM_DISABLE=$TQDM_DISABLE; "
-                          "echo FORCE_COLOR=$FORCE_COLOR; echo MAKEFLAGS=$MAKEFLAGS");
+    char *out =
+        call_shell("echo PAGER=$PAGER; echo GIT_PAGER=$GIT_PAGER; "
+                   "echo MANPAGER=$MANPAGER; echo SYSTEMD_PAGER=$SYSTEMD_PAGER; "
+                   "echo GH_PAGER=$GH_PAGER; "
+                   "echo GIT_EDITOR=$GIT_EDITOR; "
+                   "echo GIT_SEQUENCE_EDITOR=$GIT_SEQUENCE_EDITOR; "
+                   "echo VISUAL=$VISUAL; echo EDITOR=$EDITOR; "
+                   "echo TERM=$TERM; echo NO_COLOR=$NO_COLOR; echo COLORTERM=$COLORTERM; "
+                   "echo AI_AGENT=$AI_AGENT; echo GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT; "
+                   "echo PYTHONUNBUFFERED=$PYTHONUNBUFFERED; "
+                   "echo TQDM_DISABLE=$TQDM_DISABLE; "
+                   "echo FORCE_COLOR=$FORCE_COLOR; echo MAKEFLAGS=$MAKEFLAGS");
     EXPECT_STR_EQ(out, "PAGER=cat\n"
                        "GIT_PAGER=cat\n"
                        "MANPAGER=cat\n"
@@ -806,7 +807,7 @@ static void test_bash_env_overrides(void)
     unsetenv("MAKEFLAGS");
 }
 
-static void test_bash_subagent_env(void)
+static void test_shell_subagent_env(void)
 {
     /* Contradicting parent values verify selection replacement, preset clearing, and depth
      * stamping. */
@@ -820,11 +821,11 @@ static void test_bash_subagent_env(void)
     setenv("HAX_PRESET", "parent-preset", 1);
     setenv("HAX_TRACE", "/tmp/parent.trace", 1);
     setenv("HAX_TRANSCRIPT", "/tmp/parent.transcript", 1);
-    bash_env_set_selection("mock", "m-1", NULL);
-    char *out = call_bash("echo p=$HAX_PROVIDER; echo m=$HAX_MODEL; "
-                          "echo e=$HAX_EFFORT; echo ps=$HAX_PRESET; "
-                          "echo d=$HAX_SUBAGENT_DEPTH; echo tr=$HAX_TRACE; "
-                          "echo tl=$HAX_TRANSCRIPT");
+    shell_env_set_selection("mock", "m-1", NULL);
+    char *out = call_shell("echo p=$HAX_PROVIDER; echo m=$HAX_MODEL; "
+                           "echo e=$HAX_EFFORT; echo ps=$HAX_PRESET; "
+                           "echo d=$HAX_SUBAGENT_DEPTH; echo tr=$HAX_TRACE; "
+                           "echo tl=$HAX_TRANSCRIPT");
     char *want = xasprintf("p=mock\nm=m-1\ne=\nps=\n%str=\ntl=\n", depth_expect);
     EXPECT_STR_EQ(out, want);
     free(want);
@@ -833,9 +834,9 @@ static void test_bash_subagent_env(void)
     /* Clearing the export reverts the selection vars to raw passthrough; the depth marker and the
      * trace/transcript clearing are unconditional (a nested hax truncates those paths at startup —
      * inheriting them would destroy this process's live logs). */
-    bash_env_set_selection(NULL, NULL, NULL);
-    out = call_bash("echo p=$HAX_PROVIDER; echo ps=$HAX_PRESET; echo d=$HAX_SUBAGENT_DEPTH; "
-                    "echo tr=$HAX_TRACE; echo tl=$HAX_TRANSCRIPT");
+    shell_env_set_selection(NULL, NULL, NULL);
+    out = call_shell("echo p=$HAX_PROVIDER; echo ps=$HAX_PRESET; echo d=$HAX_SUBAGENT_DEPTH; "
+                     "echo tr=$HAX_TRACE; echo tl=$HAX_TRANSCRIPT");
     want = xasprintf("p=parent-provider\nps=parent-preset\n%str=\ntl=\n", depth_expect);
     EXPECT_STR_EQ(out, want);
     free(want);
@@ -849,43 +850,43 @@ static void test_bash_subagent_env(void)
     unsetenv("HAX_TRANSCRIPT");
 }
 
-static void test_bash_shell_prefers_bash(void)
+static void test_shell_resolve_prefers_bash(void)
 {
     /* Pin the built-in resolution chain so user configuration cannot affect the assertion. */
     setenv("HAX_BASH_SHELL", CONFIG_VALUE_DEFAULT, 1);
     char *bash = fs_which("bash");
-    char *out = call_bash("echo $0");
+    char *out = call_shell("echo $0");
     EXPECT_STR_EQ(out, bash ? "bash\n" : "sh\n");
     free(out);
     free(bash);
     unsetenv("HAX_BASH_SHELL");
 }
 
-static void test_bash_shell_override(void)
+static void test_shell_resolve_override(void)
 {
     setenv("HAX_BASH_SHELL", "/bin/sh", 1);
-    char *out = call_bash("echo $0");
+    char *out = call_shell("echo $0");
     EXPECT_STR_EQ(out, "sh\n");
     free(out);
     unsetenv("HAX_BASH_SHELL");
 }
 
-static void test_bash_shell_override_bad_value_falls_back(void)
+static void test_shell_resolve_override_bad_value_falls_back(void)
 {
     setenv("HAX_BASH_SHELL", "hax-definitely-not-a-shell", 1);
-    char *out = call_bash("echo still-works");
+    char *out = call_shell("echo still-works");
     EXPECT_STR_EQ(out, "still-works\n");
     free(out);
     unsetenv("HAX_BASH_SHELL");
 }
 
-static void test_bash_streamed_history_truncated(void)
+static void test_shell_streamed_history_truncated(void)
 {
     /* Live display receives raw output, while canonical model history remains bounded and contains
      * the saved-output marker. */
     struct display_capture display_output = {0};
     buf_init(&display_output.buf);
-    char *out = call_bash_streamed("yes hi | head -n 50000", &display_output);
+    char *out = call_shell_streamed("yes hi | head -n 50000", &display_output);
     EXPECT(strstr(out, "[output truncated") != NULL);
     EXPECT(strstr(out, "saved to ") != NULL);
     EXPECT(strlen(out) < 100 * 1024);
@@ -904,59 +905,59 @@ int main(void)
      * tools/test_task.c. */
     setenv("HAX_NO_TASKS", "1", 1);
 
-    test_bash_interrupt_sets_provenance();
-    test_bash_invalid_json();
-    test_bash_missing_command();
-    test_bash_stdout();
-    test_bash_stderr_merged();
-    test_bash_exit_code();
-    test_bash_signal();
-    test_bash_no_output();
-    test_bash_stdin_detached();
-    test_bash_clean_exit_after_closing_output();
-    test_bash_dev_tty_does_not_hang();
-    test_bash_background_job_does_not_hang();
-    test_bash_foreground_infinite_writer_caps();
-    test_bash_timeout_kills_process_tree();
-    test_bash_per_call_timeout_overrides_env();
-    test_bash_per_call_timeout_clamped_to_max();
-    test_bash_timeout_graceful_sigterm();
-    test_bash_timeout_escalates_to_sigkill();
-    test_bash_timeout_grace_allows_cleanup();
-    test_bash_timeout_grace_no_escape_via_pipe_close();
-    test_bash_timeout_grace_disabled();
-    test_bash_timeout_no_grace_short_timeout();
-    test_bash_redirected_background_job_does_not_leak();
-    test_bash_timeout_huge_does_not_overflow();
-    test_bash_per_call_timeout_invalid();
-    test_bash_sanitizes_non_utf8();
-    test_bash_binary_output_suppressed();
-    test_bash_binary_output_keeps_exit_footer();
-    test_bash_streamed_basic();
-    test_bash_streamed_binary_history_clean();
-    test_bash_streamed_binary_marker_isolated_from_escape();
-    test_bash_streamed_history_truncated();
-    test_bash_stdout_is_not_a_tty();
-    test_bash_stderr_is_not_a_tty();
-    test_bash_env_overrides();
-    test_bash_subagent_env();
-    test_bash_shell_prefers_bash();
-    test_bash_shell_override();
-    test_bash_shell_override_bad_value_falls_back();
-    test_bash_lf_not_crlf();
-    test_bash_head_tail_truncation();
-    test_bash_head_kept_when_long_line_spans_gap();
-    test_bash_tail_only_fallback_uses_full_budget();
-    test_bash_saved_path_holds_full_output();
-    test_bash_single_line_over_cap_keeps_body();
-    test_bash_line_cap_triggers_spill();
-    test_bash_unterminated_final_line_triggers_spill();
-    test_bash_tail_keeps_line_at_window_boundary();
-    test_bash_long_line_with_trailing_newline_keeps_body();
-    test_bash_invalid_utf8_tmpdir_falls_back();
-    test_bash_mkstemp_failure_falls_back_to_mem();
-    test_bash_cleanup_unlinks_kept_files();
-    test_bash_short_output_no_elision();
-    test_bash_caps_long_line();
+    test_shell_interrupt_sets_provenance();
+    test_shell_invalid_json();
+    test_shell_missing_command();
+    test_shell_stdout();
+    test_shell_stderr_merged();
+    test_shell_exit_code();
+    test_shell_signal();
+    test_shell_no_output();
+    test_shell_stdin_detached();
+    test_shell_clean_exit_after_closing_output();
+    test_shell_dev_tty_does_not_hang();
+    test_shell_background_job_does_not_hang();
+    test_shell_foreground_infinite_writer_caps();
+    test_shell_timeout_kills_process_tree();
+    test_shell_per_call_timeout_overrides_env();
+    test_shell_per_call_timeout_clamped_to_max();
+    test_shell_timeout_graceful_sigterm();
+    test_shell_timeout_escalates_to_sigkill();
+    test_shell_timeout_grace_allows_cleanup();
+    test_shell_timeout_grace_no_escape_via_pipe_close();
+    test_shell_timeout_grace_disabled();
+    test_shell_timeout_no_grace_short_timeout();
+    test_shell_redirected_background_job_does_not_leak();
+    test_shell_timeout_huge_does_not_overflow();
+    test_shell_per_call_timeout_invalid();
+    test_shell_sanitizes_non_utf8();
+    test_shell_binary_output_suppressed();
+    test_shell_binary_output_keeps_exit_footer();
+    test_shell_streamed_basic();
+    test_shell_streamed_binary_history_clean();
+    test_shell_streamed_binary_marker_isolated_from_escape();
+    test_shell_streamed_history_truncated();
+    test_shell_stdout_is_not_a_tty();
+    test_shell_stderr_is_not_a_tty();
+    test_shell_env_overrides();
+    test_shell_subagent_env();
+    test_shell_resolve_prefers_bash();
+    test_shell_resolve_override();
+    test_shell_resolve_override_bad_value_falls_back();
+    test_shell_lf_not_crlf();
+    test_shell_head_tail_truncation();
+    test_shell_head_kept_when_long_line_spans_gap();
+    test_shell_tail_only_fallback_uses_full_budget();
+    test_shell_saved_path_holds_full_output();
+    test_shell_single_line_over_cap_keeps_body();
+    test_shell_line_cap_triggers_spill();
+    test_shell_unterminated_final_line_triggers_spill();
+    test_shell_tail_keeps_line_at_window_boundary();
+    test_shell_long_line_with_trailing_newline_keeps_body();
+    test_shell_invalid_utf8_tmpdir_falls_back();
+    test_shell_mkstemp_failure_falls_back_to_mem();
+    test_shell_cleanup_unlinks_kept_files();
+    test_shell_short_output_no_elision();
+    test_shell_caps_long_line();
     T_REPORT();
 }

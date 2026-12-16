@@ -104,6 +104,15 @@ static char *file_uri_to_path(const char *uri, size_t uri_len)
         }
         buf_append(&path, &byte, 1);
     }
+#ifdef _WIN32
+    /* A drive letter in a local URI follows a slash that isn't part of the DOS path. */
+    if (path.len >= 4 && path.data[2] == ':' && path.data[3] == '/' &&
+        ((path.data[1] >= 'A' && path.data[1] <= 'Z') ||
+         (path.data[1] >= 'a' && path.data[1] <= 'z'))) {
+        memmove(path.data, path.data + 1, path.len);
+        path.len--;
+    }
+#endif
     return buf_steal(&path);
 }
 
@@ -161,7 +170,7 @@ char *paste_image_uris_to_paths(const char *text)
 
 char *paste_image_capture(void)
 {
-    long deadline_ms = monotonic_ms() + CLIPBOARD_PASTE_TIMEOUT_MS;
+    int64_t deadline_ms = monotonic_ms() + CLIPBOARD_PASTE_TIMEOUT_MS;
     size_t image_len;
     char *image = clipboard_paste_image(&image_len, deadline_ms);
     if (image) {

@@ -21,7 +21,7 @@
 #include "text/frontmatter.h"
 #include "text/utf8.h"
 #include "text/utf8_sanitize.h"
-#include "tools/bash_shell.h"
+#include "tools/shell.h"
 
 /* Truncate oversized project instructions rather than letting one file dominate the prompt. */
 #define AGENTS_MD_MAX_BYTES (64u * 1024u)
@@ -42,8 +42,13 @@ struct command_probe {
 };
 
 static const struct command_probe COMMAND_PROBES[] = {
+#ifdef _WIN32
+    {"rg", NULL},     {"fd", NULL},   {"jq", NULL},     {"gh", NULL},
+    {"python", NULL}, {"node", NULL}, {"magick", NULL}, {"curl.exe", "curl"},
+#else
     {"rg", "grep -r"},     {"fd", "find"}, {"jq", NULL},     {"gh", NULL},
     {"python3", "python"}, {"node", NULL}, {"magick", NULL},
+#endif
 };
 static const size_t COMMAND_PROBE_COUNT = sizeof(COMMAND_PROBES) / sizeof(COMMAND_PROBES[0]);
 
@@ -112,7 +117,7 @@ static void append_environment(struct buf *prompt, const char *model)
         snprintf(cwd, sizeof(cwd), "(unknown)");
 
     const char *home = getenv("HOME");
-    char *shell = bash_resolve_shell();
+    char *shell = shell_resolve();
     char *os = os_description();
     char *project_root = git_find_worktree_root(cwd);
 
@@ -347,19 +352,25 @@ static void collect_project_skills(struct skill_list *skills, const char *exclud
     if (!getcwd(cwd, sizeof(cwd)))
         return;
 
+#ifndef _WIN32
     /* Device and inode identify a symlinked $HOME root when getcwd() uses its physical path. */
     struct stat excluded_stat;
     int have_excluded_root = excluded_root && stat(excluded_root, &excluded_stat) == 0;
+#endif
 
     char *project_root = git_find_worktree_root(cwd);
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", cwd);
     for (int depth = 0; depth < PROJECT_MAX_DEPTH; depth++) {
         char *skills_dir = path_join(dir, ".agents/skills");
+#ifdef _WIN32
+        int is_excluded = excluded_root && _stricmp(skills_dir, excluded_root) == 0;
+#else
         struct stat skills_stat;
         int is_excluded = have_excluded_root && stat(skills_dir, &skills_stat) == 0 &&
                           skills_stat.st_dev == excluded_stat.st_dev &&
                           skills_stat.st_ino == excluded_stat.st_ino;
+#endif
         if (!is_excluded)
             collect_skills(skills, skills_dir);
         free(skills_dir);
@@ -417,10 +428,10 @@ static void append_skills(struct buf *prompt)
 static const char SUBAGENTS_PROMPT[] =
     "# Subagents\n"
     "\n"
-    "`hax -p \"<task>\"` (via the bash tool) runs a fresh hax instance with clean context in this "
-    "directory and prints its final answer to stdout. Delegate to subagents only when the user "
-    "asks for it. The child inherits this session's provider, model, and effort unless "
-    "`--preset <name>` selects a preset from the user's config. For concurrent work, launch "
+    "`hax -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
+    "context in this directory and prints its final answer to stdout. Delegate to subagents only "
+    "when the user asks for it. The child inherits this session's provider, model, and effort "
+    "unless `--preset <name>` selects a preset from the user's config. For concurrent work, launch "
     "subagents with `background: true` and collect answers with task_wait; a synchronous call "
     "is simpler when you would otherwise wait immediately. The child prints its session id to "
     "stderr at startup; follow up on a finished (or killed) run with `hax --resume=<id> -p "
@@ -430,9 +441,9 @@ static const char SUBAGENTS_PROMPT[] =
 static const char SUBAGENTS_PROMPT_NO_TASKS[] =
     "# Subagents\n"
     "\n"
-    "`hax -p \"<task>\"` (via the bash tool) runs a fresh hax instance with clean context in "
-    "this directory and prints its final answer to stdout. Delegate to subagents only when "
-    "the user asks for it. The child inherits this session's provider, model, and effort "
+    "`hax -p \"<task>\"` (via the " SHELL_TOOL_NAME " tool) runs a fresh hax instance with clean "
+    "context in this directory and prints its final answer to stdout. Delegate to subagents only "
+    "when the user asks for it. The child inherits this session's provider, model, and effort "
     "unless `--preset <name>` selects a preset from the user's config. Subagents are slow: pass a "
     "generous timeout_seconds (e.g. 1800). The child prints its "
     "session id to stderr at startup; follow up on a finished (or timed-out) run with "
@@ -443,7 +454,7 @@ static const char SUBAGENTS_PROMPT_NO_TASKS[] =
 static const char TASKS_PROMPT[] =
     "# Background tasks\n"
     "\n"
-    "A bash command that outlives its timeout, or is launched with `background: true`, "
+    "A command that outlives its timeout, or is launched with `background: true`, "
     "continues as a background task. Wait on the task whose result you need next with "
     "task_wait — it returns that task's output and status. Completions of other tasks are "
     "announced automatically as one-line notes. A note ending in \"output pending\" means "

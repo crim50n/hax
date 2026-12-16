@@ -6,14 +6,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-/* POSIX declares the wait macros here; some libc headers also expose them indirectly. */
-#include <sys/wait.h> // IWYU pragma: keep
 
 #include "diag.h"
 #include "xalloc.h"
 #include "system/fs.h"
 #include "system/path.h"
 #include "system/spawn.h"
+#include "system/wait.h" // IWYU pragma: keep
 #include "terminal/input_core.h"
 #include "text/shell_quote.h"
 
@@ -55,7 +54,7 @@ static int query_uses_external_root(const char *query)
 {
     if (!query || !*query)
         return 0;
-    if (query[0] == '/')
+    if (path_absolute(query))
         return 1;
     if (query[0] == '~' && (query[1] == '\0' || query[1] == '/'))
         return 1;
@@ -93,6 +92,15 @@ static char *build_fzf_command(const struct picker_query *query)
     char *quoted_filter = shell_single_quote(query->filter);
     char *command;
 
+#ifdef _WIN32
+    char *dir = path_expand_home(query->root ? query->root : ".");
+    char *quoted_dir = shell_single_quote(dir);
+    command = xasprintf("Set-Location -LiteralPath %s -ErrorAction Stop; "
+                        "fzf --print0 --layout=reverse --scheme=path --query=%s",
+                        quoted_dir, quoted_filter);
+    free(quoted_dir);
+    free(dir);
+#else
     if (query->root) {
         /* Shell quoting suppresses tilde expansion, so expand it before quoting. */
         char *expanded_root = path_expand_home(query->root);
@@ -106,6 +114,7 @@ static char *build_fzf_command(const struct picker_query *query)
     } else {
         command = xasprintf("{ " FILE_CANDIDATES_COMMAND "; }" FZF_COMMAND_SUFFIX, quoted_filter);
     }
+#endif
 
     free(quoted_filter);
     return command;

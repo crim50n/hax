@@ -7,6 +7,7 @@ choices. Add `config.json` for stable defaults, custom providers, presets, or be
 
 hax follows the XDG Base Directory specification. The table shows the paths used when the
 corresponding `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, or `XDG_CACHE_HOME` variable is unset.
+On Windows, `~` defaults to `%USERPROFILE%` when `HOME` is unset.
 
 | Purpose | Default path |
 | --- | --- |
@@ -255,7 +256,7 @@ rarely report a light background reliably, so set `light` explicitly if auto det
 | Config key | Environment | Default | Purpose |
 | --- | --- | --- | --- |
 | `no_session` | `HAX_NO_SESSION` | `auto` | Skip new sessions and prompt-history writes; auto skips the mock provider. |
-| `session_retention_days` | `HAX_SESSION_RETENTION_DAYS` | `30` | Remove inactive sessions after N days; `0` keeps them. |
+| `session_retention_days` | `HAX_SESSION_RETENTION_DAYS` | `30` | Remove inactive sessions after N days; `0` keeps them. Windows keeps all sessions. |
 | `transcript` | `HAX_TRANSCRIPT` | — | Mirror the Ctrl-T transcript to a file. |
 | `trace` | `HAX_TRACE` | — | Write an HTTP/SSE diagnostic trace. |
 
@@ -300,6 +301,10 @@ estimated from token counts and this metadata; check provider billing for author
 
 ### Tools and transport
 
+The command tool is `powershell` on Windows and `bash` on Unix. Use the settings for your
+platform. On Windows, set `powershell.path` to the path to `pwsh.exe` to use PowerShell 7.
+Stopping a command on Windows stops its entire process tree immediately.
+
 | Config key | Environment | Default | Purpose |
 | --- | --- | --- | --- |
 | `image_input` | `HAX_IMAGE_INPUT` | `auto` | Auto-detect image support, or force it `on`/`off`. |
@@ -308,14 +313,18 @@ estimated from token counts and this metadata; check provider billing for author
 | `bash.timeout_max` | `HAX_BASH_TIMEOUT_MAX` | `30m` | Maximum timeout a model may request; `0` removes the cap. |
 | `bash.timeout_grace` | `HAX_BASH_TIMEOUT_GRACE` | `2s` | SIGTERM-to-SIGKILL grace period. |
 | `bash.background_yield` | `HAX_BASH_BACKGROUND_YIELD` | `5s` | Initial output window before explicit backgrounding detaches. |
-| `bash.shell` | `HAX_BASH_SHELL` | bash/sh | Shell executable used by the bash tool. |
+| `bash.shell` | `HAX_BASH_SHELL` | bash or sh | Shell executable used by the `bash` tool. |
+| `powershell.timeout` | `HAX_POWERSHELL_TIMEOUT` | `2m` | Default command timeout before detaching; `0` disables. |
+| `powershell.timeout_max` | `HAX_POWERSHELL_TIMEOUT_MAX` | `30m` | Maximum timeout a model may request; `0` removes the cap. |
+| `powershell.background_yield` | `HAX_POWERSHELL_BACKGROUND_YIELD` | `5s` | Initial output window before explicit backgrounding detaches. |
+| `powershell.path` | `HAX_POWERSHELL_PATH` | Windows PowerShell | Executable used by the `powershell` tool. |
 | `task.wait_timeout` | `HAX_TASK_WAIT_TIMEOUT` | `10m` | Default wait for a background task. |
 | `task.max_running` | `HAX_TASK_MAX_RUNNING` | `32` | Maximum concurrent background tasks, up to 64. |
 | `http.max_retries` | `HAX_HTTP_MAX_RETRIES` | `4` | Additional retries for transient HTTP failures. |
 | `http.retry_base` | `HAX_HTTP_RETRY_BASE` | `1s` | Initial retry backoff. |
 | `http.idle_timeout` | `HAX_HTTP_IDLE_TIMEOUT` | `10m` | Streaming silence before failure; `0` disables. |
 
-When `no_tasks` is on, reaching `bash.timeout` kills the command instead of detaching it. Standard
+When `no_tasks` is on, reaching the command timeout kills the command instead of detaching it. Standard
 `CURL_CA_BUNDLE`, `SSL_CERT_FILE`, and `SSL_CERT_DIR` variables can override TLS certificate lookup.
 
 ### Provider settings

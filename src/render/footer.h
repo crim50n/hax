@@ -2,6 +2,8 @@
 #ifndef HAX_RENDER_FOOTER_H
 #define HAX_RENDER_FOOTER_H
 
+#include <stdint.h>
+
 /* Thread-safe live area below the conversation, written directly to stdout for interactive
  * terminals only: the spinner's status row, below rows of live tool output when there are any,
  * animated until hidden. Operations taking a footer pointer are NULL-safe no-ops.
@@ -69,7 +71,7 @@ void footer_set_label_override(struct footer *footer, footer_label_override_fn o
 
 /* Set the status row's elapsed-time origin to a positive monotonic_ms() value, or disable the
  * counter with zero. The counter appears only for long waits. */
-void footer_set_timer(struct footer *footer, long started_at_ms);
+void footer_set_timer(struct footer *footer, int64_t started_at_ms);
 
 struct buf;
 struct live_region;

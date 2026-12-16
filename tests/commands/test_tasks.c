@@ -13,7 +13,7 @@
 #include "commands/tasks.h"
 #include "system/clock.h"
 #include "text/completion.h"
-#include "tools/bash_fixtures.h"
+#include "tools/shell_fixtures.h"
 #include "tools/task_registry.h"
 
 static void expect_choices(const char *preceding, const char *const *expected)

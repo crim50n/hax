@@ -2,7 +2,7 @@
 #include <stddef.h>
 
 #include "harness.h"
-#include "tools/bash_cd_strip.h"
+#include "tools/posix_cd_strip.h"
 
 static const char *CWD = "/Users/me/proj";
 static const char *HOME = "/Users/me";
@@ -10,7 +10,7 @@ static const char *HOME = "/Users/me";
 static void expect_strip(const char *command, const char *cwd, const char *home,
                          const char *expected_suffix)
 {
-    size_t offset = bash_strip_cd_prefix(command, cwd, home);
+    size_t offset = posix_strip_cd_prefix(command, cwd, home);
     if (offset == 0) {
         FAIL("expected strip for %s, got offset 0", command);
         return;
@@ -20,7 +20,7 @@ static void expect_strip(const char *command, const char *cwd, const char *home,
 
 static void expect_no_strip(const char *command, const char *cwd, const char *home)
 {
-    size_t offset = bash_strip_cd_prefix(command, cwd, home);
+    size_t offset = posix_strip_cd_prefix(command, cwd, home);
     if (offset != 0)
         FAIL("expected no strip for %s, got offset %zu (suffix=\"%s\")", command, offset,
              command + offset);

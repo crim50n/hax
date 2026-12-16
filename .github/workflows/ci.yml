@@ -9,6 +9,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows:
+    # Tag builds are already tested by the release workflow.
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    uses: ./.github/workflows/windows.yml
+
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}

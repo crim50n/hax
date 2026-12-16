@@ -3,6 +3,7 @@
 #define HAX_ITEM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Flat, provider-independent conversation records and the payloads they own. Adapters may group
  * adjacent records when their wire format requires compound assistant messages or tool-result
@@ -149,7 +150,7 @@ struct turn_provenance {
  * with `cost_estimated` indicating when it is an estimate instead. */
 struct turn_usage {
     struct stream_usage usage;
-    long elapsed_ms;            /* wall time of this attempt; -1 = unknown */
+    int64_t elapsed_ms;         /* wall time of this attempt; -1 = unknown */
     long uncached_input_tokens; /* count priced by cost_input; -1 = unknown */
     double cost_input;
     double cost_cache_read;

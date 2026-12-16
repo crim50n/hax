@@ -3,6 +3,7 @@
 
 #include <jansson.h>
 #include <limits.h>
+#include <stdint.h>
 #include <strings.h>
 #include <time.h>
 
@@ -117,12 +118,12 @@ int retry_sleep_with_tick(long delay_ms, http_tick_cb tick, void *user)
     if (delay_ms <= 0)
         return tick && tick(user);
 
-    long deadline = monotonic_ms() + delay_ms;
+    int64_t deadline = deadline_after(monotonic_ms(), delay_ms);
     while (1) {
         if (tick && tick(user))
             return 1;
 
-        long remaining_ms = deadline - monotonic_ms();
+        int64_t remaining_ms = deadline - monotonic_ms();
         if (remaining_ms <= 0)
             return 0;
         if (remaining_ms > SLEEP_SLICE_MS)

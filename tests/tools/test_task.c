@@ -18,13 +18,13 @@
 #include "xalloc.h"
 #include "system/fs.h"
 #include "text/shell_quote.h"
-#include "tools/bash_fixtures.h"
-#include "tools/bash_process.h"
+#include "tools/shell_fixtures.h"
+#include "tools/shell_process.h"
 #include "tools/task_registry.h"
 
 static void test_background_fast_command_returns_sync(void)
 {
-    char *out = call_bash_background("echo hi");
+    char *out = call_shell_background("echo hi");
     EXPECT_STR_EQ(out, "hi\n\n[finished during launch; no task created]");
     free(out);
 
@@ -35,8 +35,8 @@ static void test_background_fast_command_returns_sync(void)
         struct display_capture capture = {0};
         buf_init(&capture.buf);
         struct tool_run_ctx ctx = {.display = append_display, .display_data = &capture};
-        out =
-            TOOL_BASH.run("{\"command\":\"echo hi\",\"background\":true,\"name\":\"quick\"}", &ctx);
+        out = TOOL_SHELL.run("{\"command\":\"echo hi\",\"background\":true,\"name\":\"quick\"}",
+                             &ctx);
         size_t out_len = strlen(out), footer_len = strlen(footer);
         EXPECT(out_len > footer_len && strcmp(out + out_len - footer_len, footer) == 0);
         EXPECT(ctx.output_hidden_tail == footer_len);
@@ -49,7 +49,7 @@ static void test_background_fast_command_returns_sync(void)
 
 static void test_background_fast_failure_returns_sync(void)
 {
-    char *out = call_bash_background("echo oops; exit 7");
+    char *out = call_shell_background("echo oops; exit 7");
     EXPECT(strstr(out, "oops") != NULL);
     EXPECT(strstr(out, "[exit 7]") != NULL);
     EXPECT(strstr(out, "no task created") != NULL);
@@ -66,7 +66,7 @@ static void test_background_detaches_and_wait_collects(void)
     char *args = xasprintf("{\"command\":\"echo start; read -r _ <%s; echo done\","
                            "\"background\":true,\"name\":\"\"}",
                            gate);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     EXPECT(strstr(out, "[detached as task t") != NULL);
     /* The yield window captured the initial output. */
@@ -106,7 +106,7 @@ static void test_timeout_detaches_instead_of_killing(void)
     setenv("HAX_BASH_TRANSITION_MIN_BYTES", "6", 1); /* "early\n" */
     char *gate = gate_create();
     char *args = xasprintf("{\"command\":\"echo early; read -r _ <%s; echo late\"}", gate);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     EXPECT(strstr(out, "[detached as task t") != NULL);
     EXPECT(strstr(out, " timeout]") != NULL);
@@ -140,7 +140,7 @@ static void test_kill_stops_process_tree(void)
      * dash and FreeBSD's sh stay silent. */
     char *cmd = xasprintf("echo $$ > %s; exec 2>/dev/null; sleep 30", path);
     char *args = xasprintf("{\"command\":\"%s\",\"background\":true}", cmd);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     free(cmd);
     char *id = extract_task_id(out);
@@ -173,7 +173,7 @@ static void test_background_orphans_killed_at_yield(void)
     setenv("HAX_BASH_TRANSITION_MIN_BYTES", "2", 1); /* the pid line */
     /* The shell exits at once while the orphan inherits the pipe and holds it open, so the yield
      * deadline fires with nothing adoptable. */
-    char *out = call_bash_background("sleep 30 & echo $!");
+    char *out = call_shell_background("sleep 30 & echo $!");
     EXPECT(strstr(out, "detached") == NULL);
     EXPECT(strstr(out, "[timed out") == NULL);
     EXPECT(strstr(out, "[orphaned processes killed after ") != NULL);
@@ -189,7 +189,7 @@ static void test_background_orphans_killed_at_eof(void)
 {
     /* With output redirected away the pipe hits EOF immediately and the shell exits, so the call
      * returns a plain synchronous result — the orphan must still die with it. */
-    char *out = call_bash_background("sleep 30 >/dev/null 2>&1 & echo $!");
+    char *out = call_shell_background("sleep 30 >/dev/null 2>&1 & echo $!");
     EXPECT(strstr(out, "detached") == NULL);
     EXPECT(strstr(out, "orphaned") == NULL);
     int pid = atoi(out);
@@ -205,7 +205,7 @@ static void test_adopted_orphans_killed_at_shell_exit(void)
     /* The shell outlives the yield (adopted), then exits leaving the orphan holding the pipe; the
      * registry must kill it at the shell-exit boundary, like the launch path. */
     char *cmd = xasprintf("read -r _ <%s; sleep 30 & echo $!", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -256,7 +256,7 @@ static void test_task_fds_not_inherited_by_later_commands(void)
     probe_open_fds(before);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -287,7 +287,7 @@ static void test_task_fds_not_inherited_by_later_commands(void)
     json_t *args_json = json_pack("{s:s}", "command", probe_cmd);
     char *args = json_dumps(args_json, JSON_COMPACT);
     json_decref(args_json);
-    out = TOOL_BASH.run(args, NULL);
+    out = TOOL_SHELL.run(args, NULL);
     EXPECT(strstr(out, "probed") != NULL);
     EXPECT(strstr(out, "leaked") == NULL);
     free(out);
@@ -304,7 +304,7 @@ static void test_task_fds_not_inherited_by_later_commands(void)
 static void test_exit_note_covers_uncollected_tasks(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *slow_id = extract_task_id(out);
     EXPECT(slow_id != NULL);
     free(out);
@@ -322,7 +322,7 @@ static void test_exit_note_covers_uncollected_tasks(void)
      * destroys marked as discarded rather than advertised as collectable. */
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo leftover", gate);
-    out = call_bash_background(cmd);
+    out = call_shell_background(cmd);
     free(cmd);
     char *quick_id = extract_task_id(out);
     EXPECT(quick_id != NULL);
@@ -372,7 +372,7 @@ static void test_kill_escalates_past_term_exiting_shell(void)
     /* SIGTERM ends the shell at once while the child ignores it (SIG_IGN survives the exec); only
      * the SIGKILL escalation after the grace can end the child, and it must fire although the shell
      * is gone. */
-    char *out = call_bash_background("sh -c 'trap \\\"\\\" TERM; exec sleep 30' & echo $!; wait");
+    char *out = call_shell_background("sh -c 'trap \\\"\\\" TERM; exec sleep 30' & echo $!; wait");
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     int child_pid = atoi(out);
@@ -405,7 +405,7 @@ static void test_kill_grace_covers_redirected_cleanup(void)
     char *cmd = xasprintf("sh -c 'trap \\\"sleep 0.1; echo bye > %s\\\" TERM; "
                           "sh -c \\\"echo $$ > %s; exec sleep 30\\\"' >/dev/null 2>&1 & wait",
                           path, ready);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -435,7 +435,7 @@ static void test_kill_grace_covers_redirected_cleanup(void)
 static void test_task_list_snapshots_running_task(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     free(out);
@@ -470,7 +470,7 @@ static void test_shutdown_kills_running_tasks(void)
 
     char *cmd = xasprintf("echo $$ > %s; sleep 30", path);
     char *args = xasprintf("{\"command\":\"%s\",\"background\":true}", cmd);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     EXPECT(strstr(out, "detached as task t") != NULL);
     free(args);
     free(cmd);
@@ -492,7 +492,7 @@ static void test_shutdown_kills_running_tasks(void)
     /* Numbering restarts with the emptied registry: the next conversation counts from t1. */
     char *gate = gate_create();
     cmd = xasprintf("read -r _ <%s", gate);
-    out = call_bash_background(cmd);
+    out = call_shell_background(cmd);
     free(cmd);
     EXPECT(strstr(out, "[detached as task t1]") != NULL);
     free(out);
@@ -505,7 +505,7 @@ static void test_shutdown_kills_running_tasks(void)
 static void test_finalize_tasks_resolves_record(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     free(out);
@@ -542,7 +542,7 @@ static void test_fatal_hook_kills_task_groups(void)
     setenv("HAX_BASH_TRANSITION_MIN_BYTES", "2", 1); /* the pid line */
     /* Probe a group member rather than the shell: the killed shell stays an unreaped zombie (still
      * answering kill(pid, 0)) until the registry polls it. */
-    char *out = call_bash_background("sleep 30 & echo $!; wait");
+    char *out = call_shell_background("sleep 30 & echo $!; wait");
     EXPECT(strstr(out, "detached as task t") != NULL);
     int pid = atoi(out);
     EXPECT(pid > 0);
@@ -550,7 +550,7 @@ static void test_fatal_hook_kills_task_groups(void)
     EXPECT(id != NULL);
     free(out);
 
-    bash_shell_pgids_kill();
+    shell_kill_all();
     EXPECT(process_is_gone(pid));
     free(wait_for_id(id, 5));
     free(id);
@@ -564,21 +564,21 @@ static void test_running_task_cap_enforced(void)
     setenv("HAX_TASK_MAX_RUNNING", "1", 1);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     free(out);
 
     /* A further background request is refused before anything runs. */
-    out = call_bash_background("echo never");
+    out = call_shell_background("echo never");
     EXPECT(strstr(out, "too many running tasks (max 1)") != NULL);
     EXPECT(strstr(out, "never") == NULL);
     free(out);
 
     /* At the cap a timed-out command cannot detach; it reverts to kill-at-timeout. */
     setenv("HAX_BASH_TIMEOUT", TEST_YIELD, 1);
-    out = TOOL_BASH.run("{\"command\":\"sleep 30\"}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"sleep 30\"}", NULL);
     EXPECT(strstr(out, "[timed out after ") != NULL);
     EXPECT(strstr(out, "detached") == NULL);
     free(out);
@@ -590,7 +590,7 @@ static void test_running_task_cap_enforced(void)
     free(wait_for_id(id, 5));
     free(id);
     setenv("HAX_BASH_TRANSITION_MIN_BYTES", "6", 1); /* "again\n" */
-    out = call_bash_background("echo again");
+    out = call_shell_background("echo again");
     EXPECT(strstr(out, "again") != NULL);
     EXPECT(strstr(out, "too many running tasks") == NULL);
     free(out);
@@ -602,7 +602,7 @@ static void test_running_task_cap_enforced(void)
 static void test_no_tasks_disables_background_and_tools(void)
 {
     setenv("HAX_NO_TASKS", "1", 1);
-    char *out = call_bash_background("echo hi");
+    char *out = call_shell_background("echo hi");
     EXPECT(strstr(out, "background tasks are disabled") != NULL);
     free(out);
 
@@ -610,11 +610,11 @@ static void test_no_tasks_disables_background_and_tools(void)
     EXPECT(strstr(out, "background tasks are disabled") != NULL);
     free(out);
 
-    EXPECT(TOOL_BASH.advertise() != &TOOL_BASH.def);
+    EXPECT(TOOL_SHELL.advertise() != &TOOL_SHELL.def);
     EXPECT(TOOL_TASK_WAIT.advertise() == NULL);
     unsetenv("HAX_NO_TASKS");
 
-    EXPECT(TOOL_BASH.advertise() == &TOOL_BASH.def);
+    EXPECT(TOOL_SHELL.advertise() == &TOOL_SHELL.def);
     EXPECT(TOOL_TASK_WAIT.advertise() == &TOOL_TASK_WAIT.def);
 }
 
@@ -625,13 +625,13 @@ static void test_named_task_round_trip(void)
     char *args = xasprintf("{\"command\":\"read -r _ <%s; echo named-done\","
                            "\"background\":true,\"name\":\"demo-job\"}",
                            gate);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     EXPECT(strstr(out, "[detached as task demo-job]") != NULL);
     free(out);
 
     /* Live names are reserved. */
-    out = TOOL_BASH.run("{\"command\":\"true\",\"background\":true,\"name\":\"demo-job\"}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"true\",\"background\":true,\"name\":\"demo-job\"}", NULL);
     EXPECT(strstr(out, "'demo-job' is already in use") != NULL);
     free(out);
 
@@ -645,7 +645,7 @@ static void test_named_task_round_trip(void)
     args = xasprintf("{\"command\":\"read -r _ <%s; echo again; exit 3\","
                      "\"background\":true,\"name\":\"demo-job\"}",
                      gate);
-    out = TOOL_BASH.run(args, NULL);
+    out = TOOL_SHELL.run(args, NULL);
     free(args);
     EXPECT(strstr(out, "[detached as task demo-job]") != NULL);
     free(out);
@@ -679,7 +679,7 @@ static void test_task_name_validation(void)
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char *args = xasprintf("{\"command\":\"echo ran\",\"background\":true,\"name\":%s}",
                                cases[i].name_json);
-        char *out = TOOL_BASH.run(args, NULL);
+        char *out = TOOL_SHELL.run(args, NULL);
         EXPECT(strstr(out, cases[i].expected_error) != NULL);
         /* Rejected before the command started. */
         EXPECT(strstr(out, "ran") == NULL);
@@ -688,19 +688,19 @@ static void test_task_name_validation(void)
     }
 
     /* A name at exactly the cap is accepted. */
-    char *out = TOOL_BASH.run("{\"command\":\"echo ran\",\"background\":true,"
-                              "\"name\":\"abcdefghijklmnopqrstuvwxyz-01234\"}",
-                              NULL);
+    char *out = TOOL_SHELL.run("{\"command\":\"echo ran\",\"background\":true,"
+                               "\"name\":\"abcdefghijklmnopqrstuvwxyz-01234\"}",
+                               NULL);
     EXPECT(strstr(out, "ran") != NULL);
     EXPECT(strstr(out, "too long") == NULL);
     free(out);
 
     /* An empty name means unnamed, not an error: models routinely send every declared field. */
-    out = TOOL_BASH.run("{\"command\":\"echo ran\",\"background\":false,\"name\":\"\"}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"echo ran\",\"background\":false,\"name\":\"\"}", NULL);
     EXPECT(strstr(out, "ran") != NULL);
     EXPECT(strstr(out, "task") == NULL);
     free(out);
-    out = TOOL_BASH.run("{\"command\":\"echo ran\",\"background\":true,\"name\":\"\"}", NULL);
+    out = TOOL_SHELL.run("{\"command\":\"echo ran\",\"background\":true,\"name\":\"\"}", NULL);
     EXPECT(strstr(out, "ran") != NULL);
     EXPECT(strstr(out, "no task created") != NULL);
     free(out);

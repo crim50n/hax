@@ -8,9 +8,12 @@
 #include "tool.h"
 #include "tool_schema.h"
 #include "xalloc.h"
-#include "tools/bash_cd_strip.h"
-#include "tools/bash_classify.h"
-#include "tools/bash_process.h"
+#ifndef _WIN32
+#include "tools/posix_cd_strip.h"
+#endif
+#include "tools/shell.h"
+#include "tools/shell_classify.h"
+#include "tools/shell_process.h"
 #include "tools/task_registry.h"
 
 /* The model cannot observe the configured ceiling, so clamp rather than requiring a retry. */
@@ -18,25 +21,25 @@ static char *resolve_timeout_ms(json_t *arguments, long *timeout_ms_out)
 {
     json_t *value = json_object_get(arguments, "timeout_seconds");
     if (!value) {
-        *timeout_ms_out = config_duration_ms("bash.timeout");
+        *timeout_ms_out = config_duration_ms(SHELL_TOOL_NAME ".timeout");
         return NULL;
     }
     if (!json_is_integer(value))
         return xstrdup("'timeout_seconds' must be an integer");
 
-    long seconds = (long)json_integer_value(value);
+    json_int_t seconds = json_integer_value(value);
     if (seconds < 1)
         return xstrdup("'timeout_seconds' must be >= 1");
 
-    long timeout_ms = seconds > LONG_MAX / 1000L ? LONG_MAX : seconds * 1000L;
-    long maximum_ms = config_duration_ms("bash.timeout_max");
+    long timeout_ms = seconds > LONG_MAX / 1000L ? LONG_MAX : (long)seconds * 1000L;
+    long maximum_ms = config_duration_ms(SHELL_TOOL_NAME ".timeout_max");
     if (maximum_ms > 0 && timeout_ms > maximum_ms)
         timeout_ms = maximum_ms;
     *timeout_ms_out = timeout_ms;
     return NULL;
 }
 
-static char *run_bash(const char *args_json, struct tool_run_ctx *ctx)
+static char *run_shell(const char *args_json, struct tool_run_ctx *ctx)
 {
     json_error_t json_error;
     json_t *arguments = json_loads(args_json ? args_json : "{}", 0, &json_error);
@@ -96,12 +99,13 @@ static char *run_bash(const char *args_json, struct tool_run_ctx *ctx)
         return error;
     }
 
-    char *result = bash_run_command(command, timeout_ms, background, name, ctx);
+    char *result = shell_run_command(command, timeout_ms, background, name, ctx);
     json_decref(arguments);
     return result;
 }
 
-/* Return rewritten arguments only when the leading cd is proven to be a filesystem no-op. */
+#ifndef _WIN32
+/* Only POSIX shell commands follow the quoting rules used to recognize a redundant cd. */
 static char *preprocess_args(const char *args_json)
 {
     if (!args_json)
@@ -120,7 +124,7 @@ static char *preprocess_args(const char *args_json)
         json_decref(arguments);
         return NULL;
     }
-    size_t command_offset = bash_strip_cd_prefix(command, cwd, getenv("HOME"));
+    size_t command_offset = posix_strip_cd_prefix(command, cwd, getenv("HOME"));
     if (command_offset == 0) {
         json_decref(arguments);
         return NULL;
@@ -130,6 +134,7 @@ static char *preprocess_args(const char *args_json)
     json_decref(arguments);
     return rewritten_args;
 }
+#endif
 
 static enum tool_preview_mode select_preview(const char *args_json)
 {
@@ -140,15 +145,22 @@ static enum tool_preview_mode select_preview(const char *args_json)
     if (!arguments)
         return TOOL_PREVIEW_HEAD_TAIL;
     const char *command = json_string_value(json_object_get(arguments, "command"));
-    enum tool_preview_mode mode = command && bash_command_is_exploration(command)
+    enum tool_preview_mode mode = command && shell_command_is_exploration(command)
                                       ? TOOL_PREVIEW_COLLAPSED
                                       : TOOL_PREVIEW_HEAD_TAIL;
     json_decref(arguments);
     return mode;
 }
 
-#define BASH_DESCRIPTION_COMMON                                                                    \
-    "Run a shell command via bash -c (POSIX sh -c where bash is unavailable). Returns combined "   \
+#ifdef _WIN32
+#define SHELL_INTRO "Run a PowerShell command on Windows. Use PowerShell syntax."
+#else
+#define SHELL_INTRO "Run a shell command via bash -c (POSIX sh -c where bash is unavailable)."
+#endif
+
+#define SHELL_DESCRIPTION_COMMON                                                                   \
+    SHELL_INTRO                                                                                    \
+    " Returns combined "                                                                           \
     "stdout+stderr plus exit code. Prefer the native read/edit/write tools for ordinary file "     \
     "reads and edits.\n"                                                                           \
     "\n"                                                                                           \
@@ -157,7 +169,7 @@ static enum tool_preview_mode select_preview(const char *args_json)
     "persist across calls.\n"                                                                      \
     "- Follow the command preferences under `# Environment` when present.\n"
 
-static const char BASH_DESCRIPTION[] = BASH_DESCRIPTION_COMMON
+static const char SHELL_DESCRIPTION[] = SHELL_DESCRIPTION_COMMON
     "- Usually omit `timeout_seconds`: a command that outlives the default timeout (120s) is not "
     "killed — it detaches into a background task and you will be notified when it finishes.\n"
     "- Prefer synchronous calls when you need the result before doing anything else, including "
@@ -167,7 +179,7 @@ static const char BASH_DESCRIPTION[] = BASH_DESCRIPTION_COMMON
     "`background` unset is simpler. No trailing `&`: the task tracks the shell, and processes "
     "orphaned by an exited shell are killed.";
 
-static const struct tool_param BASH_PARAMS[] = {
+static const struct tool_param SHELL_PARAMS[] = {
     {.name = "command", .type = "string", .required = 1, .description = "Shell command to run."},
     {.name = "timeout_seconds",
      .type = "integer",
@@ -187,11 +199,11 @@ static const struct tool_param BASH_PARAMS[] = {
                     "detaches (letters/digits/-/_, max 32 chars, e.g. \"tests\")."},
 };
 
-static const char BASH_DESCRIPTION_NO_TASKS[] = BASH_DESCRIPTION_COMMON
+static const char SHELL_DESCRIPTION_NO_TASKS[] = SHELL_DESCRIPTION_COMMON
     "- Default timeout is 120s; pass `timeout_seconds` for slow commands (test suites, builds). "
     "The harness enforces a hard ceiling.";
 
-static const struct tool_param BASH_PARAMS_NO_TASKS[] = {
+static const struct tool_param SHELL_PARAMS_NO_TASKS[] = {
     {.name = "command", .type = "string", .required = 1, .description = "Shell command to run."},
     {.name = "timeout_seconds",
      .type = "integer",
@@ -200,26 +212,28 @@ static const struct tool_param BASH_PARAMS_NO_TASKS[] = {
                     "or test suites; the harness clamps to a configured maximum."},
 };
 
-static const struct tool_def BASH_DEF_NO_TASKS = {
-    .name = "bash",
-    .description = BASH_DESCRIPTION_NO_TASKS,
-    .params = BASH_PARAMS_NO_TASKS,
-    .n_params = sizeof(BASH_PARAMS_NO_TASKS) / sizeof(BASH_PARAMS_NO_TASKS[0]),
+static const struct tool_def SHELL_DEF_NO_TASKS = {
+    .name = SHELL_TOOL_NAME,
+    .description = SHELL_DESCRIPTION_NO_TASKS,
+    .params = SHELL_PARAMS_NO_TASKS,
+    .n_params = sizeof(SHELL_PARAMS_NO_TASKS) / sizeof(SHELL_PARAMS_NO_TASKS[0]),
 };
 
-static const struct tool_def *bash_advertise(void)
+static const struct tool_def *shell_advertise(void)
 {
-    return config_bool("no_tasks") ? &BASH_DEF_NO_TASKS : &TOOL_BASH.def;
+    return config_bool("no_tasks") ? &SHELL_DEF_NO_TASKS : &TOOL_SHELL.def;
 }
 
-const struct tool TOOL_BASH = {
-    .def = {.name = "bash",
-            .description = BASH_DESCRIPTION,
-            .params = BASH_PARAMS,
-            .n_params = sizeof(BASH_PARAMS) / sizeof(BASH_PARAMS[0])},
-    .run = run_bash,
+const struct tool TOOL_SHELL = {
+    .def = {.name = SHELL_TOOL_NAME,
+            .description = SHELL_DESCRIPTION,
+            .params = SHELL_PARAMS,
+            .n_params = sizeof(SHELL_PARAMS) / sizeof(SHELL_PARAMS[0])},
+    .run = run_shell,
+#ifndef _WIN32
     .preprocess_args = preprocess_args,
-    .advertise = bash_advertise,
+#endif
+    .advertise = shell_advertise,
     .display = {.arg_name = "command",
                 .preview_mode = TOOL_PREVIEW_HEAD_TAIL,
                 .header_rows = 3,

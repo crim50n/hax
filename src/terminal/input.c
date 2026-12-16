@@ -8,13 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <termios.h>
 #include <unistd.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
-/* The wait macros are provided by <sys/wait.h> per POSIX; glibc also leaks
- * them through <stdlib.h>, so the include cleaner cannot attribute them. */
-#include <sys/wait.h> // IWYU pragma: keep
 
 #include "buf.h"
 #include "xalloc.h"
@@ -22,14 +17,20 @@
 #include "system/fs.h"
 #include "system/locale.h"
 #include "system/spawn.h"
+#ifdef _WIN32
+#include "system/tempfiles.h"
+#endif
+#include "system/wait.h" // IWYU pragma: keep
 #include "terminal/ansi.h"
 #include "terminal/focus.h"
 #include "terminal/input_core.h"
 #include "terminal/live_region.h"
+#include "terminal/raw.h"
 #include "terminal/theme.h"
 #include "terminal/ui.h"
 #include "terminal/width.h"
 #include "text/display_safe.h"
+#include "text/shell_quote.h"
 #include "text/trim.h"
 #include "text/utf8.h"
 #include "text/utf8_sanitize.h"
@@ -38,20 +39,6 @@
 #define ESC_TIMEOUT_MS 50
 /* Longer than the gap between keystrokes in fluent typing, so a hint shows once typing stops. */
 #define HINT_DELAY_MS 300
-
-static void terminal_size(int *columns, int *rows)
-{
-    struct winsize size;
-
-    *columns = 0;
-    *rows = 0;
-    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) < 0)
-        return;
-    if (size.ws_col > 0)
-        *columns = size.ws_col;
-    if (size.ws_row > 0)
-        *rows = size.ws_row;
-}
 
 static int editor_columns(int terminal_columns)
 {
@@ -85,17 +72,7 @@ static void enable_raw_mode(struct input *in)
         return;
     if (!isatty(STDIN_FILENO))
         return;
-    if (tcgetattr(STDIN_FILENO, &in->saved_termios) < 0)
-        return;
-
-    struct termios raw = in->saved_termios;
-    raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
-    raw.c_iflag &= ~(IXON | ICRNL | INPCK | ISTRIP | BRKINT);
-    raw.c_oflag &= ~OPOST;
-    raw.c_cflag |= CS8;
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0;
-    if (tcsetattr(STDIN_FILENO, TCSADRAIN, &raw) < 0)
+    if (raw_enable(&in->saved_mode) < 0)
         return;
 
     fputs(ANSI_BRACKETED_PASTE_ENABLE, stdout);
@@ -109,7 +86,7 @@ static void disable_raw_mode(struct input *in)
         return;
     fputs(ANSI_BRACKETED_PASTE_DISABLE, stdout);
     focus_reporting_disable();
-    tcsetattr(STDIN_FILENO, TCSADRAIN, &in->saved_termios);
+    raw_restore(&in->saved_mode);
     in->raw_active = 0;
 }
 
@@ -117,24 +94,12 @@ static void disable_raw_mode(struct input *in)
 
 static int read_byte_blocking(unsigned char *out)
 {
-    for (;;) {
-        ssize_t n = read(STDIN_FILENO, out, 1);
-        if (n == 1)
-            return 1;
-        if (n == 0)
-            return 0; /* EOF */
-        if (errno == EINTR)
-            continue;
-        return -1;
-    }
+    return raw_read(out, -1);
 }
 
 static int read_byte_timeout(unsigned char *out, int timeout_ms)
 {
-    int ready = fd_wait_readable(STDIN_FILENO, timeout_ms);
-    if (ready <= 0)
-        return ready;
-    return read_byte_blocking(out);
+    return raw_read(out, timeout_ms);
 }
 
 /* ---------------- bracketed paste ---------------- */
@@ -545,7 +510,11 @@ static void erase_edit_area(struct input *in)
  * substituting would hide it. Returns NULL after reporting why. */
 static const char *resolve_editor(void)
 {
+#ifdef _WIN32
+    static const char *const FALLBACKS[] = {"notepad"};
+#else
     static const char *const FALLBACKS[] = {"editor", "nano", "vim", "vi"};
+#endif
 
     const char *source = "$VISUAL";
     const char *configured = getenv("VISUAL");
@@ -583,35 +552,58 @@ static void open_editor(struct input *in)
         goto reenter;
     }
 
+#ifdef _WIN32
+    char *path = NULL;
+    int fd = tempfile_create("edit-", ".txt", &path);
+#else
     char path[] = "/tmp/hax-edit-XXXXXX";
     int fd = mkstemp(path);
-    if (fd < 0)
+#endif
+    if (fd < 0) {
+        ui_error("cannot create editor file: %s", strerror(errno));
         goto reenter;
+    }
     if (in->len > 0 && fd_write_all(fd, in->buf, in->len) < 0) {
         close(fd);
-        unlink(path);
-        goto reenter;
+        goto cleanup;
     }
     close(fd);
 
-    /* The mkstemp path is shell-safe; VISUAL/EDITOR is trusted user configuration and the
-     * probed fallbacks are bare command names. */
     /* The buffer handed over is whatever the user typed or pasted, and comes back the same way, so
      * the editor has to agree with hax about the encoding or it will rewrite the text. */
-    char *cmd = spawn_shell_cmd_force_utf8(xasprintf("%s '%s'", editor, path));
+    char *quoted = shell_single_quote(path);
+    char *cmd = spawn_shell_cmd_force_utf8(xasprintf("%s %s", editor, quoted));
+    free(quoted);
     int status = spawn_shell_wait(cmd);
     free(cmd);
 
     int aborted = status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+#ifdef _WIN32
+    /* Notepad may hand the file off to an existing window and exit immediately. */
+    if (!aborted && (!_stricmp(editor, "notepad") || !_stricmp(editor, "notepad.exe"))) {
+        fputs("Save in Notepad, then press Enter here to reload the prompt.", stdout);
+        fflush(stdout);
+        int c;
+        do {
+            c = getchar();
+        } while (c != '\n' && c != EOF);
+        aborted = c == EOF;
+    }
+#endif
 
     size_t n = 0;
     char *content = aborted ? NULL : fs_read_file(path, &n);
-    unlink(path);
     if (content) {
         input_core_load_edited(in, content, n);
         free(content);
     }
 
+cleanup:
+    unlink(path);
+#ifdef _WIN32
+    tempfile_untrack(path);
+    free(path);
+#endif
 reenter:
     enable_raw_mode(in);
     refresh_terminal_size(in);
@@ -993,7 +985,7 @@ static void history_file_append(const char *path, const char *line)
     }
 
     /* O_NONBLOCK makes opening a planted FIFO safe; fstat closes the replacement race. */
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0600);
+    int fd = fs_open_private(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK);
     struct stat status;
     if (fd < 0 || fstat(fd, &status) < 0 || !S_ISREG(status.st_mode)) {
         if (fd >= 0)
@@ -1020,13 +1012,19 @@ static void history_file_rewrite(struct input *in, const char *path)
 {
     char *dup = xstrdup(path);
     char *tmp = xasprintf("%s/.hax-hist.XXXXXX", dirname(dup));
+#ifdef _WIN32
+    int fd = win_mkstemp(tmp, 1);
+#else
     int fd = mkstemp(tmp);
+#endif
     if (fd < 0) {
         free(tmp);
         free(dup);
         return;
     }
+#ifndef _WIN32
     (void)fchmod(fd, 0600);
+#endif
     FILE *f = fdopen(fd, "w");
     if (!f) {
         close(fd);
@@ -1105,6 +1103,10 @@ void input_history_open(struct input *in, const char *path)
 {
     if (!path || !*path)
         return;
+#ifdef _WIN32
+    if (win_prepare_session_parent(path) < 0)
+        return;
+#endif
     char *dup = xstrdup(path);
     fs_mkdir_p(dirname(dup));
     free(dup);
@@ -1391,6 +1393,7 @@ char *input_readline(struct input *in, const char *prompt)
         case 0x17: /* Ctrl-W */
             input_core_kill_word_back(in);
             break;
+#ifdef SIGTSTP
         case 0x1a: /* Ctrl-Z; raw mode disables the tty's ISIG handling. */
             leave_edit_area(in);
             disable_raw_mode(in);
@@ -1398,6 +1401,7 @@ char *input_readline(struct input *in, const char *prompt)
             enable_raw_mode(in);
             refresh_terminal_size(in);
             break;
+#endif
         case 0x1b: /* ESC — decoded above */
             apply_action(in, escape_action);
             break;

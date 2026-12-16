@@ -2,6 +2,7 @@
 #include "providers/codex_login.h"
 
 #include <jansson.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -513,7 +514,7 @@ static int poll_for_authorization(const struct codex_device_auth *device_auth,
         dump_compact(json_pack("{s:s, s:s}", "device_auth_id", device_auth->device_auth_id,
                                "user_code", device_auth->user_code));
     long interval_ms = device_auth->interval_s * 1000;
-    long deadline = monotonic_ms() + CODEX_DEVICE_DEADLINE_MS;
+    int64_t deadline = monotonic_ms() + CODEX_DEVICE_DEADLINE_MS;
     char *error = NULL;
     int cancelled = 0;
 

@@ -44,10 +44,9 @@ when to reach for one. This keeps capabilities usable outside hax too — by you
 other agents — instead of locking them behind an agent-specific protocol, another long-running
 process, and another config surface.
 
-The same pattern covers services that offer only an MCP server:
-[hax-mcp](https://github.com/OleksandrChekhovskyi/hax-mcp) is a separate CLI with a skill that
-calls their tools from the shell, bringing tool definitions into the context only as a task needs
-them rather than all up front.
+The same pattern covers services that offer only an MCP server: `hax-mcp` is a separate CLI
+with a skill that calls their tools from the shell, bringing tool definitions into the context
+only as a task needs them rather than all up front.
 
 ### No hooks or plugins
 

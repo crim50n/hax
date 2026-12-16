@@ -11,7 +11,7 @@
 #include "tool.h"
 #include "xalloc.h"
 #include "system/fs.h"
-#include "tools/bash_fixtures.h"
+#include "tools/shell_fixtures.h"
 #include "tools/task_registry.h"
 
 static void test_wait_streams_output_live(void)
@@ -23,7 +23,7 @@ static void test_wait_streams_output_live(void)
     char *shown_gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo streamed-line; read -r _ <%s; echo final-line", gate,
                           shown_gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -58,7 +58,7 @@ static void test_wait_times_out_on_running_task(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
     setenv("HAX_TASK_WAIT_TIMEOUT", "50ms", 1);
-    char *out = call_bash_background("sleep 5");
+    char *out = call_shell_background("sleep 5");
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     free(out);
@@ -88,13 +88,13 @@ static void test_wait_times_out_on_running_task(void)
 static void test_wait_returns_early_when_other_task_finishes(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *slow_id = extract_task_id(out);
     EXPECT(slow_id != NULL);
     free(out);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo quick-done", gate);
-    out = call_bash_background(cmd);
+    out = call_shell_background(cmd);
     free(cmd);
     char *quick_id = extract_task_id(out);
     EXPECT(quick_id != NULL);
@@ -137,7 +137,7 @@ static void test_wait_after_empty_note_reports_status(void)
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -179,7 +179,7 @@ static void test_kill_delivers_pending_output(void)
     char *last_gate = gate_create();
     char *cmd =
         xasprintf("read -r _ <%s; echo pending-output; read -r _ <%s", first_gate, last_gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -223,7 +223,7 @@ static void test_kill_delivers_pending_output(void)
 static void test_kill_fires_at_wait_deadline(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
     free(out);
@@ -242,7 +242,7 @@ static void test_kill_spares_task_finishing_within_timeout(void)
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo done-first", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -267,13 +267,13 @@ static void test_kill_spares_task_finishing_within_timeout(void)
 static void test_kill_now_beats_pending_foreign_completion(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *slow_id = extract_task_id(out);
     EXPECT(slow_id != NULL);
     free(out);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo quick-done", gate);
-    out = call_bash_background(cmd);
+    out = call_shell_background(cmd);
     free(cmd);
     char *quick_id = extract_task_id(out);
     EXPECT(quick_id != NULL);
@@ -310,13 +310,13 @@ static void test_kill_now_beats_pending_foreign_completion(void)
 static void test_foreign_completion_ends_kill_wait_without_killing(void)
 {
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
-    char *out = call_bash_background("sleep 30");
+    char *out = call_shell_background("sleep 30");
     char *slow_id = extract_task_id(out);
     EXPECT(slow_id != NULL);
     free(out);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo quick-done", gate);
-    out = call_bash_background(cmd);
+    out = call_shell_background(cmd);
     free(cmd);
     char *quick_id = extract_task_id(out);
     EXPECT(quick_id != NULL);
@@ -354,7 +354,7 @@ static void test_binary_markers_reach_display(void)
     struct display_capture launch_capture = {0};
     buf_init(&launch_capture.buf);
     struct tool_run_ctx launch_ctx = {.display = append_display, .display_data = &launch_capture};
-    char *out = TOOL_BASH.run(args, &launch_ctx);
+    char *out = TOOL_SHELL.run(args, &launch_ctx);
     free(args);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -408,7 +408,7 @@ static void test_binary_marker_shown_after_streamed_text_at_launch(void)
     struct display_capture capture = {.release_on = "visible", .release_gate = shown_gate};
     buf_init(&capture.buf);
     struct tool_run_ctx ctx = {.display = append_display, .display_data = &capture};
-    char *out = TOOL_BASH.run(cmd, &ctx);
+    char *out = TOOL_SHELL.run(cmd, &ctx);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -437,7 +437,7 @@ static void test_binary_marker_shown_after_streamed_text_in_wait(void)
     char *shown_gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo streamed; read -r _ <%s; printf '\\\\000'", gate,
                           shown_gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -478,7 +478,7 @@ static void test_runaway_output_killed_without_polling(void)
     char *gate = gate_create();
     char *cmd = xasprintf("{ read -r _ <%s; exec yes; } & echo $! > %s; wait", gate, path);
     char *args = xasprintf("{\"command\":\"%s\",\"background\":true}", cmd);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     free(cmd);
     char *id = extract_task_id(out);
@@ -527,7 +527,7 @@ static void test_detached_log_holds_full_output(void)
     setenv("HAX_BASH_BACKGROUND_YIELD", TEST_YIELD, 1);
     char *gate = gate_create();
     char *cmd = xasprintf("echo first; read -r _ <%s; echo second", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);
@@ -569,7 +569,7 @@ static void test_large_collection_keeps_head_and_tail(void)
     setenv("HAX_TOOL_OUTPUT_CAP", "50k", 1);
     char *gate = gate_create();
     char *cmd = xasprintf("read -r _ <%s; echo FIRST-ERROR; seq 1 20000; echo LAST-LINE", gate);
-    char *out = call_bash_background(cmd);
+    char *out = call_shell_background(cmd);
     free(cmd);
     char *id = extract_task_id(out);
     EXPECT(id != NULL);

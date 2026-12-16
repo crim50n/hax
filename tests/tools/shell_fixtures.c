@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "tools/bash_fixtures.h"
+#include "tools/shell_fixtures.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,10 +16,10 @@
 #include "tool.h"
 #include "xalloc.h"
 
-char *call_bash_background(const char *escaped_command)
+char *call_shell_background(const char *escaped_command)
 {
     char *args = xasprintf("{\"command\":\"%s\",\"background\":true}", escaped_command);
-    char *out = TOOL_BASH.run(args, NULL);
+    char *out = TOOL_SHELL.run(args, NULL);
     free(args);
     return out;
 }

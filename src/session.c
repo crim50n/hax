@@ -12,7 +12,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include <sys/file.h>
+#endif
 #include <sys/stat.h>
 
 #include "config.h"
@@ -21,6 +23,7 @@
 #include "session_prune.h"
 #include "version.h"
 #include "xalloc.h"
+#include "system/clock.h"
 #include "system/fs.h"
 #include "system/git.h"
 #include "system/path.h"
@@ -91,7 +94,7 @@ static void json_set_optional_string(json_t *object, const char *key, const char
         json_object_set_new(object, key, string);
 }
 
-static void json_set_nonnegative_integer(json_t *object, const char *key, long value)
+static void json_set_nonnegative_integer(json_t *object, const char *key, json_int_t value)
 {
     if (value >= 0)
         json_object_set_new(object, key, json_integer(value));
@@ -131,10 +134,10 @@ static json_t *turn_usage_to_json(const struct turn_usage *usage)
     return object;
 }
 
-static long json_get_integer_or_negative(const json_t *object, const char *key)
+static json_int_t json_get_integer_or_negative(const json_t *object, const char *key)
 {
     json_t *value = json_object_get(object, key);
-    return json_is_integer(value) ? (long)json_integer_value(value) : -1;
+    return json_is_integer(value) ? json_integer_value(value) : -1;
 }
 
 static double json_get_real_or_negative(const json_t *object, const char *key)
@@ -355,6 +358,10 @@ static char *encode_cwd(const char *cwd)
     for (; relative[length] && length < sizeof(slug) - 1; length++)
         slug[length] = relative[length] == '/' ? '-' : relative[length];
     slug[length] = '\0';
+#ifdef _WIN32
+    if (length >= 2 && slug[1] == ':')
+        slug[1] = '-';
+#endif
 
     return xasprintf("%s.%016llx", slug, (unsigned long long)hash);
 }
@@ -422,6 +429,9 @@ int session_path_is_standard(const char *path)
 
 int session_touch(const char *path)
 {
+#ifdef _WIN32
+    return win_touch(path);
+#else
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return -1;
@@ -432,6 +442,7 @@ int session_touch(const char *path)
     int result = fstat(fd, &st) == 0 && st.st_nlink > 0 ? futimens(fd, NULL) : -1;
     close(fd);
     return result;
+#endif
 }
 
 struct session_log {
@@ -542,12 +553,17 @@ struct session_log *session_log_resume(const char *path, const char *provider, c
 /* Session contents may contain secrets, so both new and resumed files are owner-only. */
 static FILE *open_session_file(const char *path, enum session_file_mode mode)
 {
+#ifdef _WIN32
+    if (win_prepare_session_parent(path) < 0)
+        return NULL;
+#endif
     /* Append omits O_CREAT so a removed session is not recreated without a header. */
     int flags = O_CLOEXEC;
     flags |= mode == SESSION_FILE_APPEND ? O_RDWR | O_APPEND : O_CREAT | O_WRONLY | O_TRUNC;
-    int fd = open(path, flags, 0600);
+    int fd = fs_open_private(path, flags);
     if (fd < 0)
         return NULL;
+#ifndef _WIN32
     (void)fchmod(fd, 0600);
 
     /* A successful pruner lock may already refer to an unlinked inode. */
@@ -556,6 +572,7 @@ static FILE *open_session_file(const char *path, enum session_file_mode mode)
         if (fstat(fd, &locked_stat) != 0 || locked_stat.st_nlink == 0)
             goto error;
     }
+#endif
     if (mode == SESSION_FILE_APPEND) {
         /* Separate a partial crash record from the next valid JSON object. */
         struct stat file_stat;
@@ -584,6 +601,7 @@ static int materialize_log(struct session_log *log)
     if (!log->path)
         return -1;
 
+#ifndef _WIN32
     char *filename_separator = strrchr(log->path, '/');
     if (filename_separator) {
         *filename_separator = '\0';
@@ -602,6 +620,7 @@ static int materialize_log(struct session_log *log)
         if (result < 0)
             return -1;
     }
+#endif
     log->file = open_session_file(log->path, SESSION_FILE_CREATE);
     return log->file ? 0 : -1;
 }
@@ -821,7 +840,7 @@ int session_log_undo(struct session_log *log, size_t keep_user_turns, size_t new
     return 0;
 }
 
-void session_log_user_turn(struct session_log *log, long elapsed_ms)
+void session_log_user_turn(struct session_log *log, int64_t elapsed_ms)
 {
     if (!log || !log->file || !log->header_written || elapsed_ms < 0)
         return;
@@ -918,7 +937,11 @@ int session_fork_file(const char *source_path, const struct item *items, size_t 
     set_or_delete_string(header, "preset", selection->preset);
 
     destination_path = fork_session_path(source_path, filename_time, uuid);
-    destination_fd = open(destination_path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+#ifdef _WIN32
+    if (win_prepare_session_parent(destination_path) < 0)
+        goto out;
+#endif
+    destination_fd = fs_open_private(destination_path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC);
     if (destination_fd < 0)
         goto out;
     destination_created = 1;
@@ -1119,8 +1142,8 @@ static void apply_user_turn_record(struct session_loaded *loaded, const json_t *
     json_t *value = json_object_get(object, "elapsed_ms");
     if (!json_is_integer(value) || json_integer_value(value) < 0)
         return;
-    loaded->last_user_turn_ms = (long)json_integer_value(value);
-    loaded->worked_ms += loaded->last_user_turn_ms;
+    loaded->last_user_turn_ms = json_integer_value(value);
+    loaded->worked_ms = deadline_after(loaded->worked_ms, loaded->last_user_turn_ms);
 }
 
 int session_load_all(const char *path, struct session_loaded *out)
@@ -1374,7 +1397,11 @@ int session_list(const char *cwd, struct session_entry **out_entries, size_t *ou
     struct session_entry *entries = NULL;
     size_t count = 0;
     size_t capacity = 0;
+#ifdef _WIN32
+    time_t cutoff = 0;
+#else
     time_t cutoff = session_retention_cutoff();
+#endif
     struct dirent *directory_entry;
     while ((directory_entry = readdir(directory_stream))) {
         if (!has_jsonl_extension(directory_entry->d_name))
@@ -1395,7 +1422,11 @@ int session_list(const char *cwd, struct session_entry **out_entries, size_t *ou
             .path = path,
             .id = id,
             .mtime = (long)file_stat.st_mtime,
+#ifdef _WIN32
+            .mtime_nsec = win_mtime_nsec(path),
+#else
             .mtime_nsec = ST_MTIME_NSEC(file_stat),
+#endif
         };
         if (count == capacity) {
             capacity = capacity ? capacity * 2 : 8;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "render/spinner.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,14 +25,14 @@ static const char *const SPINNER_FRAMES[] = {
 
 const char *spinner_glyph_now(void)
 {
-    long now_ms = monotonic_ms();
+    int64_t now_ms = monotonic_ms();
     if (now_ms < 0)
         now_ms = 0;
     size_t frame = (size_t)(now_ms / SPINNER_FRAME_INTERVAL_MS) % SPINNER_FRAME_COUNT;
     return SPINNER_FRAMES[frame];
 }
 
-int spinner_format_status(struct buf *out, const char *glyph, const char *label, long elapsed_ms,
+int spinner_format_status(struct buf *out, const char *glyph, const char *label, int64_t elapsed_ms,
                           int max_cells)
 {
     int label_budget = max_cells - 2; /* glyph and separating space */
@@ -116,7 +117,7 @@ int spinner_label_set(struct spinner_label *label, const char *key, const char *
 }
 
 int spinner_label_request(struct spinner_label *label, const char *key, const char *text,
-                          long now_ms)
+                          int64_t now_ms)
 {
     if (label->held)
         return 0;
@@ -146,7 +147,7 @@ int spinner_label_request(struct spinner_label *label, const char *key, const ch
     return changed;
 }
 
-void spinner_label_settle(struct spinner_label *label, long now_ms)
+void spinner_label_settle(struct spinner_label *label, int64_t now_ms)
 {
     if (!label->pending_key || now_ms - label->pending_since_ms < label->settle_ms)
         return;

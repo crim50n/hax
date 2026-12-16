@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <time.h>
 
+#include "printf_format.h"
+
 /* Shared rendering for usage reports, so every provider's report aligns the same way. Styling
  * applies only when stdout is a terminal. */
 
@@ -29,8 +31,8 @@ void usage_window_print(const struct usage_window *window);
 
 /* Print one indented row on stdout: `label` in the window label column, then the formatted value.
  * The value is printed as given; strip server text before formatting it in. */
-__attribute__((format(printf, 2, 3))) void usage_value_print(const char *label, const char *fmt,
-                                                             ...);
+__attribute__((format(HAX_PRINTF, 2, 3))) void usage_value_print(const char *label, const char *fmt,
+                                                                 ...);
 
 /* Print `text` on stdout as one indented, de-emphasized row. */
 void usage_note_print(const char *text);

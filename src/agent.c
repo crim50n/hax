@@ -3,6 +3,7 @@
 
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,9 @@
 #include "render/markdown.h"
 #include "render/render_ctx.h"
 #include "system/clock.h"
+#ifdef _WIN32
+#include "system/fd.h"
+#endif
 #include "system/fs.h"
 #include "system/locale.h"
 #include "system/spawn.h"
@@ -48,7 +52,7 @@
 #include "terminal/ui.h"
 #include "terminal/vt_resolve.h"
 #include "terminal/width.h"
-#include "tools/bash_process.h"
+#include "tools/shell_process.h"
 #include "tools/task_registry.h"
 
 /* Use ASCII unless wcwidth() can measure the themed UTF-8 glyph correctly. */
@@ -115,7 +119,7 @@ int agent_wait_model_meta(struct agent_state *state, struct provider *provider)
  * session spend. Wrap only at segment boundaries to keep values intact. A positive
  * `context_limit` replaces the live model's. */
 static void display_stats_line(struct render_ctx *render, const struct provider *provider,
-                               const struct agent_session *session, long elapsed_ms,
+                               const struct agent_session *session, int64_t elapsed_ms,
                                long context_limit)
 {
     struct agent_stats stats;
@@ -234,7 +238,7 @@ static int cursor_supported(void)
 /* Runs from a fatal-signal handler, so it calls only async-signal-safe code. */
 static void fatal_signal_cleanup(void)
 {
-    bash_shell_pgids_kill();
+    shell_kill_all();
     notify_status_withdraw();
 }
 
@@ -277,7 +281,11 @@ static char *pager_with_color(const char *command)
  * command, or NULL after reporting why. */
 static char *resolve_pager(void)
 {
+#ifdef _WIN32
+    static const char *const FALLBACKS[] = {"more.com"};
+#else
     static const char *const FALLBACKS[] = {"less", "more"};
+#endif
 
     const char *configured = getenv("PAGER");
     if (configured && *configured) {
@@ -293,7 +301,7 @@ static char *resolve_pager(void)
             return pager_with_color(FALLBACKS[i]);
         }
     }
-    ui_error("no pager found — install less or set $PAGER");
+    ui_error("no pager found — install one or set $PAGER");
     return NULL;
 }
 
@@ -354,9 +362,24 @@ static void show_history_cb(void *user)
     struct render_ctx render = {.show_reasoning = reasoning_visible()};
     char *output = NULL;
     size_t output_len = 0;
+#ifdef _WIN32
+    char *path;
+    int fd = tempfile_create("history-", ".txt", &path);
+    if (fd < 0)
+        return;
+    FILE *memory_stream = fdopen(fd, "w+b");
+    if (!memory_stream) {
+        close(fd);
+        unlink(path);
+        tempfile_untrack(path);
+        free(path);
+        return;
+    }
+#else
     FILE *memory_stream = open_memstream(&output, &output_len);
     if (!memory_stream)
         return;
+#endif
     render.disp.sink = memory_stream;
     if (markdown_enabled())
         render.md = md_new(md_emit_to_disp, &render.disp, md_cols());
@@ -390,7 +413,18 @@ static void show_history_cb(void *user)
     disp_commit_newlines(&render.disp);
     md_free(render.md);
     disp_free(&render.disp);
+#ifdef _WIN32
+    if (fseek(memory_stream, 0, SEEK_SET) == 0)
+        output = fd_read_all(fd, SIZE_MAX, FD_READ_WAIT, &output_len, NULL);
+#endif
     fclose(memory_stream);
+#ifdef _WIN32
+    unlink(path);
+    tempfile_untrack(path);
+    free(path);
+    if (!output)
+        return;
+#endif
 
     struct spawn_pipe pager;
     if (view_pager_open(&pager) == 0) {
@@ -1290,7 +1324,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
             disp_sync_external_line(&render.disp);
         }
 
-        long user_turn_start_ms = monotonic_ms();
+        int64_t user_turn_start_ms = monotonic_ms();
 
         footer_set_timer(render.footer, user_turn_start_ms);
 
@@ -1330,7 +1364,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
 
         /* Time worked counts errored/interrupted turns too — the wall time
          * was spent either way, and /session's total should reflect it. */
-        long user_turn_ms = monotonic_ms() - user_turn_start_ms;
+        int64_t user_turn_ms = monotonic_ms() - user_turn_start_ms;
         agent_session_add_worked(&session, user_turn_ms);
         session_log_user_turn(state.session_log, user_turn_ms);
 

@@ -53,7 +53,7 @@ static char *render(enum history_detail detail, const struct item *items, size_t
 
 /* One user prompt, one verbose bash call, its result, one answer — the
  * shape almost every turn has. The command is deliberately not one
- * bash_classify calls exploration, or the call would render collapsed (which
+ * posix_classify calls exploration, or the call would render collapsed (which
  * test_full_keeps_collapsed_calls_quiet covers separately). Strings are
  * literals: history_render only reads, and nothing here goes through
  * item_free. */
@@ -412,7 +412,7 @@ static void test_collapsed_row_stays_in_budget_at_narrow_width(void)
 /* Dispatch displays the preprocessed args, not the model's emission that
  * history stores: bash drops a redundant `cd <cwd> &&` prefix, so replaying
  * the original puts a prefix on the line that the screen never showed. The
- * call stays quiet either way — bash_classify counts `cd` as a neutral
+ * call stays quiet either way — posix_classify counts `cd` as a neutral
  * prefix — which the hidden output asserts. */
 static void test_replays_preprocessed_args(void)
 {

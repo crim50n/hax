@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 #include "harness.h"
-#include "tools/bash_classify.h"
+#include "tools/shell_classify.h"
 
 static void expect_exploration(const char *command)
 {
-    if (!bash_command_is_exploration(command))
+    if (!shell_command_is_exploration(command))
         FAIL("expected exploration: %s", command);
 }
 
 static void expect_not_exploration(const char *command)
 {
-    if (bash_command_is_exploration(command))
+    if (shell_command_is_exploration(command))
         FAIL("expected non-exploration: %s", command);
 }
 

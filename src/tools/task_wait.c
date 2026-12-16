@@ -11,6 +11,12 @@
 #include "text/fmt.h"
 #include "tools/task_registry.h"
 
+/* Keep the JSON width until after the range check: Windows long is 32 bits. */
+static long wait_duration_ms(json_int_t seconds)
+{
+    return seconds > LONG_MAX / 1000L ? LONG_MAX : (long)seconds * 1000L;
+}
+
 static char *run_task_wait(const char *args_json, struct tool_run_ctx *ctx)
 {
     if (config_bool("no_tasks"))
@@ -43,8 +49,7 @@ static char *run_task_wait(const char *args_json, struct tool_run_ctx *ctx)
             json_decref(arguments);
             return xstrdup("'timeout_seconds' must be an integer >= 0");
         }
-        long seconds = (long)json_integer_value(timeout_value);
-        timeout_ms = seconds > LONG_MAX / 1000L ? LONG_MAX : seconds * 1000L;
+        timeout_ms = wait_duration_ms(json_integer_value(timeout_value));
     }
 
     char *report = task_wait_stream(id, timeout_ms, kill_on_timeout, ctx ? ctx->display : NULL,
@@ -61,7 +66,11 @@ static const char TASK_WAIT_DESCRIPTION[] =
     "announced as finished), and returns early when a different task finishes so you can react "
     "to it. Wait on the task whose result you need next; do not poll in a loop of short waits.\n"
     "\n"
+#ifdef _WIN32
+    "With `kill`, the task's process tree is stopped immediately and its "
+#else
     "With `kill`, the task is stopped (SIGTERM, then SIGKILL after a grace period) and its "
+#endif
     "final output is returned; add `timeout_seconds` to first give the task that long to "
     "finish on its own.";
 
@@ -105,10 +114,8 @@ static char *format_wait_argument(const char *args_json)
     int kill = json_boolean_value(json_object_get(arguments, "kill"));
     json_t *timeout = json_object_get(arguments, "timeout_seconds");
     if (json_is_integer(timeout) && json_integer_value(timeout) > 0) {
-        long seconds = (long)json_integer_value(timeout);
         char duration[32];
-        format_duration(duration, sizeof(duration),
-                        seconds > LONG_MAX / 1000L ? LONG_MAX : seconds * 1000L);
+        format_duration(duration, sizeof(duration), wait_duration_ms(json_integer_value(timeout)));
         char suffix[64];
         if (kill)
             snprintf(suffix, sizeof(suffix), " (up to %s, then kill)", duration);

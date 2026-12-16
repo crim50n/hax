@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,12 +39,12 @@ struct footer {
     struct spinner_label label;
     footer_label_override_fn label_override; /* NULL when unset */
     void *label_override_user;
-    long timer_started_at_ms;
+    int64_t timer_started_at_ms;
     int parked_rows; /* from where output ends to the footer */
     int parked_cols; /* the terminal width when the footer moved below the output */
     /* A deferred status show waiting out its grace period on the animation thread. */
     int status_show_pending;
-    long status_show_at_ms;
+    int64_t status_show_at_ms;
     /* Prepared rows, newest last, painted above a blank row and the status row. */
     char *row_bytes[FOOTER_ROWS_MAX];
     int row_cells[FOOTER_ROWS_MAX];
@@ -98,7 +99,7 @@ static void write_frame_locked(struct buf *frame)
 /* Returns the row's cells. */
 static int format_status_locked(const struct footer *footer, struct buf *out)
 {
-    long elapsed_ms =
+    int64_t elapsed_ms =
         footer->timer_started_at_ms > 0 ? monotonic_ms() - footer->timer_started_at_ms : 0;
     const char *label =
         footer->label_override ? footer->label_override(footer->label_override_user) : NULL;
@@ -350,7 +351,7 @@ void footer_set_label_override(struct footer *footer, footer_label_override_fn o
     pthread_mutex_unlock(&footer->mutex);
 }
 
-void footer_set_timer(struct footer *footer, long started_at_ms)
+void footer_set_timer(struct footer *footer, int64_t started_at_ms)
 {
     if (!footer)
         return;
@@ -384,7 +385,7 @@ void footer_hide(struct footer *footer)
 }
 
 /* pthread_cond_timedwait portably uses CLOCK_REALTIME; macOS cannot select CLOCK_MONOTONIC. */
-static struct timespec deadline_after_ms(long wait_ms)
+static struct timespec deadline_after_ms(int64_t wait_ms)
 {
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);
@@ -402,9 +403,11 @@ static void *footer_thread(void *arg)
     struct footer *footer = arg;
 
     /* Keep process signals on threads that own the foreground operation and terminal state. */
+#ifndef _WIN32
     sigset_t mask;
     sigfillset(&mask);
     pthread_sigmask(SIG_SETMASK, &mask, NULL);
+#endif
 
     pthread_mutex_lock(&footer->mutex);
     while (!footer->stop_requested) {
@@ -417,7 +420,7 @@ static void *footer_thread(void *arg)
                 pthread_cond_wait(&footer->wake, &footer->mutex);
                 continue;
             }
-            long wait_ms = footer->status_show_at_ms - monotonic_ms();
+            int64_t wait_ms = footer->status_show_at_ms - monotonic_ms();
             if (wait_ms <= 0) {
                 show_locked(footer, FOOTER_STATUS, 0);
                 continue;

@@ -17,7 +17,7 @@ int file_mention_available(void);
  * through the cursor. */
 extern const struct input_completer file_mention_completer;
 
-/* Return an allocated /bin/sh command for the given query; NULL is equivalent to an empty query. */
+/* Return an allocated shell command for the query; NULL is equivalent to an empty query. */
 char *file_mention_build_fzf_command(const char *query_text);
 
 #endif /* HAX_FILE_MENTION_H */

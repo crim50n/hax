@@ -3,6 +3,7 @@
 #define HAX_AGENT_CORE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "agent_stream.h"
 #include "provider.h"
@@ -72,8 +73,8 @@ struct agent_session {
     size_t n_retired;
     size_t cap_retired;
     /* Wall time of completed user turns, as the session file records it. */
-    long worked_ms;
-    long last_user_turn_ms; /* -1 until a user turn completes */
+    int64_t worked_ms;
+    int64_t last_user_turn_ms; /* -1 until a user turn completes */
     /* Automatic compactions that failed since one last succeeded, however many turns apart.
      * Reconfiguration, a settings change, a reset, or a history cut also clears it, since each
      * can change whether a summary fits. Not persisted. */
@@ -110,7 +111,7 @@ struct session_loaded;
 void agent_session_adopt(struct agent_session *session, struct session_loaded *loaded);
 
 /* Record a completed user turn's wall time. */
-void agent_session_add_worked(struct agent_session *session, long elapsed_ms);
+void agent_session_add_worked(struct agent_session *session, int64_t elapsed_ms);
 
 /* Return a borrowed provider context, valid until the next session mutation. Items before the
  * newest compaction seed are excluded: compaction summarizes a prefix rather than discarding it,
@@ -133,7 +134,7 @@ void agent_session_add_boundary(struct agent_session *session);
  * provider reported for it, or NULL when the record stands in for no single stream. `origin` is
  * ITEM_ORIGIN_COMPACTION for a summarization request, whose window is not the conversation's. */
 void agent_session_add_turn_usage(struct agent_session *session, const struct provider *provider,
-                                  const struct stream_usage *usage, long elapsed_ms,
+                                  const struct stream_usage *usage, int64_t elapsed_ms,
                                   const struct stream_response *response, enum item_origin origin);
 
 /* As agent_session_add_turn_usage, for one served attempt of a request. */

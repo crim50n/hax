@@ -4,23 +4,23 @@
 
 #include "harness.h"
 #include "system/tempfiles.h"
-#include "tools/bash_output.h"
+#include "tools/shell_output.h"
 
 static void test_oversized_memory_cap_spills_before_drain_limit(void)
 {
-    /* The drain stops reading at BASH_OUTPUT_DRAIN_LIMIT, so output must spill before that, or a
+    /* The drain stops reading at SHELL_OUTPUT_DRAIN_LIMIT, so output must spill before that, or a
      * configured cap above it would leave the truncated result nowhere to point. */
-    struct bash_output *output = bash_output_create(32L * 1024 * 1024);
+    struct shell_output *output = shell_output_create(32L * 1024 * 1024);
     static char chunk[64 * 1024];
     memset(chunk, 'x', sizeof(chunk));
-    for (long appended = 0; appended < BASH_OUTPUT_DRAIN_LIMIT; appended += sizeof(chunk))
-        bash_output_append(output, chunk, sizeof(chunk));
+    for (long appended = 0; appended < SHELL_OUTPUT_DRAIN_LIMIT; appended += sizeof(chunk))
+        shell_output_append(output, chunk, sizeof(chunk));
 
-    char *result = bash_output_finish(output, 0, BASH_STOP_NONE, 0, 0);
+    char *result = shell_output_finish(output, 0, SHELL_STOP_NONE, 0, 0);
     EXPECT(strstr(result, "[output truncated") != NULL);
     EXPECT(strstr(result, "saved to ") != NULL);
     free(result);
-    bash_output_destroy(output);
+    shell_output_destroy(output);
 }
 
 int main(void)

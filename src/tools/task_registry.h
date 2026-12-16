@@ -3,6 +3,7 @@
 #define HAX_TOOLS_TASK_REGISTRY_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
 #include "tool.h"
@@ -35,7 +36,7 @@ char *task_name_error(const char *name);
  * spool_fd, and spool_path, or NULL when the drainer thread cannot start — the caller then
  * retains ownership of all of them and should fall back to killing the command. */
 const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *name,
-                       long started_ms, int spool_fd, char *spool_path, size_t spooled_bytes,
+                       int64_t started_ms, int spool_fd, char *spool_path, size_t spooled_bytes,
                        int binary, int pipe_eof);
 
 /* Return the bare output body produced since the last report (empty when there is none),
@@ -48,9 +49,8 @@ char *task_report_output(const char *id, char **marker_out);
  * capped undelivered output plus a bracketed status footer. Ends when the task finishes, when
  * any unannounced task finishes (so its note rides this round trip), on timeout, or on Esc; a
  * finished or collected task returns immediately. With kill_on_timeout, an elapsed timeout
- * instead stops the task (SIGTERM, the bash grace window, then SIGKILL) and the wait runs on
- * until the exit is observed; once the kill is signalled, foreign completions no longer end the
- * wait early. Never returns NULL. */
+ * instead stops the task and the wait runs until the exit is observed. Once the kill is
+ * requested, foreign completions no longer end the wait early. Never returns NULL. */
 char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
                        tool_display_fn display, void *display_data);
 
@@ -78,7 +78,7 @@ struct task_info {
     int running;
     int exit_code;   /* valid when !running and the command exited */
     int term_signal; /* signal that ended it; 0 otherwise */
-    long elapsed_ms;
+    int64_t elapsed_ms;
     size_t total_bytes;
 };
 

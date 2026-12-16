@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "render/render_ctx.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -128,7 +129,7 @@ void render_stream_retry(struct render_ctx *render, int failed_attempt, int max_
     if (render->md)
         md_reset(render->md, md_cols());
 
-    render->retry.deadline_ms = monotonic_ms() + delay_ms;
+    render->retry.deadline_ms = deadline_after(monotonic_ms(), delay_ms);
     render->retry.next_attempt = failed_attempt + 1;
     render->retry.max_attempts = max_attempts;
     render_update_retry_label(render);
@@ -262,9 +263,9 @@ void render_progress(struct render_ctx *render, long processed, long total, long
     footer_request_label(render->footer, "processing", label);
 }
 
-void render_retry_label(const struct render_ctx *render, long now_ms, char *out, size_t size)
+void render_retry_label(const struct render_ctx *render, int64_t now_ms, char *out, size_t size)
 {
-    long remaining_ms = render->retry.deadline_ms - now_ms;
+    int64_t remaining_ms = render->retry.deadline_ms - now_ms;
     /* The retry state persists until the retried attempt produces its first event, so an
      * expired deadline means the request is in flight: a stalled attempt would otherwise read
      * as a countdown stuck at its final second. */
@@ -275,7 +276,7 @@ void render_retry_label(const struct render_ctx *render, long now_ms, char *out,
     }
 
     /* Round up so the final second is displayed as 1s rather than 0s. */
-    long remaining_seconds = (remaining_ms + 999) / 1000;
+    long remaining_seconds = (long)(remaining_ms / 1000 + (remaining_ms % 1000 != 0));
     snprintf(out, size, "retrying in %lds (attempt %d/%d)...", remaining_seconds,
              render->retry.next_attempt, render->retry.max_attempts);
 }

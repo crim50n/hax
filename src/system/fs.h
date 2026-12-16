@@ -4,10 +4,20 @@
 
 #include <stddef.h>
 
+/* Truncate for writing without letting child processes inherit the stream. */
+#ifdef _WIN32
+#define FS_WRITE_NOINHERIT "wbN"
+#else
+#define FS_WRITE_NOINHERIT "we"
+#endif
+
 /* Create `path` and missing parent directories with mode 0755, subject to the process umask.
  * Existing directories and symlinks to directories are accepted. NULL and empty paths are no-ops.
  * Returns 0 on success and -1 with errno set on failure. */
 int fs_mkdir_p(const char *path);
+
+/* Open a private state file. Newly created files are owner-only from the first write. */
+int fs_open_private(const char *path, int flags);
 
 /* Resolve a symlink chain without requiring the final target to exist. Relative targets are
  * resolved from the containing link's directory. Returns an allocated path, or NULL with errno
@@ -35,12 +45,12 @@ int fs_write_atomic(const char *path, const char *body, size_t body_len, int dur
  * ignored so lookup cannot select a program from the process's current directory. */
 char *fs_which(const char *name);
 
-/* Return the first whitespace-delimited word of a trusted `sh -c` command line — the program the
+/* Return the first whitespace-delimited word of a trusted shell command line — the program the
  * shell would run — as an allocated string. Returns NULL when that word is absent, or when it
  * contains shell syntax only the shell can evaluate and so cannot be read literally. */
 char *fs_shell_head(const char *shell_cmd);
 
-/* Best-effort check that a trusted `sh -c` command line can start: resolve its head like
+/* Best-effort check that a trusted shell command line can start: resolve its head like
  * fs_which(). Return 1 when it resolves, or when the head is shell syntax rather than a plain
  * word; 0 otherwise. */
 int fs_shell_head_resolves(const char *shell_cmd);

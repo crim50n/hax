@@ -3,9 +3,9 @@
 #define HAX_TERMINAL_INPUT_CORE_H
 
 #include <stddef.h>
-#include <termios.h>
 
 #include "terminal/live_region.h"
+#include "terminal/raw.h"
 
 /* Shared editor state and terminal-independent operations. */
 
@@ -66,7 +66,7 @@ struct input {
     int terminal_rows; /* 0 disables viewport clipping */
 
     /* Terminal state */
-    struct termios saved_termios;
+    struct raw_mode saved_mode;
     int raw_active;
 
     char *persist_path; /* owned; NULL disables persistence */

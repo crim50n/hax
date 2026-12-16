@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifndef _WIN32
 #include <sys/file.h>
+#endif
 
 #include "xalloc.h"
 #include "system/fs.h"
@@ -45,16 +47,23 @@ static int store_lock(const char *path)
     if (ensure_parent_dir(path) != 0)
         return -1;
     char *lock_path = xasprintf("%s.lock", path);
-    int fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    int fd = fs_open_private(lock_path, O_CREAT | O_RDWR | O_CLOEXEC);
     free(lock_path);
     if (fd < 0)
         return -1;
+#ifdef _WIN32
+    if (win_lock(fd) != 0) {
+        close(fd);
+        return -1;
+    }
+#else
     while (flock(fd, LOCK_EX) != 0) {
         if (errno != EINTR) {
             close(fd);
             return -1;
         }
     }
+#endif
     return fd;
 }
 

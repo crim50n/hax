@@ -3,16 +3,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <poll.h>
 #include <pthread.h>
-#include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 
 #include "buf.h"
 #include "config.h"
@@ -21,14 +18,15 @@
 #include "system/bg_job.h"
 #include "system/clock.h"
 #include "system/fd.h"
+#include "system/wait.h" // IWYU pragma: keep
 #include "terminal/interrupt.h"
 #include "text/display_safe.h"
 #include "text/fmt.h"
 #include "text/utf8_sanitize.h"
 #include "text/width.h"
-#include "tools/bash_output.h"
-#include "tools/bash_process.h"
 #include "tools/output_cap.h"
+#include "tools/shell_output.h"
+#include "tools/shell_process.h"
 
 #define TASK_POLL_INTERVAL_MS   20
 #define TASK_COMMAND_HEAD_CELLS 60
@@ -45,8 +43,8 @@ struct task {
     int pipe_fd;  /* -1 once the drainer is joined */
     int spool_fd; /* -1 when the spool could not be created */
     char *spool_path;
-    long started_ms;
-    long finished_ms;
+    int64_t started_ms;
+    int64_t finished_ms;
     struct bg_job *drainer; /* NULL when the pipe was already drained at adopt */
 
     pthread_mutex_t lock; /* guards the drainer-shared block below */
@@ -54,16 +52,16 @@ struct task {
     size_t spooled_bytes; /* prefix of total_bytes actually written to the spool */
     int binary;
     int eof;
-    long eof_ms; /* when the drainer saw EOF — the closest stamp to the real finish */
+    int64_t eof_ms; /* when the drainer saw EOF — the closest stamp to the real finish */
     int spool_write_failed;
-    int overflow; /* produced past BASH_OUTPUT_DRAIN_LIMIT; excess discarded */
+    int overflow; /* produced past SHELL_OUTPUT_DRAIN_LIMIT; excess discarded */
 
     /* Main thread only. */
     int exit_seen;      /* shell exit observed unreaped; the zombie keeps the group signalable */
     int done;           /* shell reaped after pipe EOF; wait_status valid; no further signaling */
     int orphans_killed; /* descendants outlived the shell holding the pipe and were killed */
     int wait_status;
-    long kill_deadline_ms; /* nonzero after SIGTERM until escalation */
+    int64_t kill_deadline_ms; /* nonzero after SIGTERM until escalation */
     /* Completion is announced once (notified). Collection (collected) delivers the last of the
      * output, releases the name and the spool, and drops the task from listings, but the
      * record stays so a later wait on the id still gets the final status. */
@@ -80,7 +78,7 @@ struct task_shared_snapshot {
     size_t spooled_bytes;
     int binary;
     int eof;
-    long eof_ms;
+    int64_t eof_ms;
     int spool_write_failed;
     int overflow;
 };
@@ -107,8 +105,7 @@ static void task_drain(struct bg_job *job, void *arg)
     for (;;) {
         if (bg_job_cancel_requested(job))
             break;
-        struct pollfd pfd = {.fd = t->pipe_fd, .events = POLLIN};
-        int poll_result = poll(&pfd, 1, 100);
+        int poll_result = fd_wait_readable(t->pipe_fd, 100);
         if (poll_result < 0) {
             if (errno == EINTR)
                 continue;
@@ -130,7 +127,7 @@ static void task_drain(struct bg_job *job, void *arg)
             t->binary = 1;
         t->total_bytes += (size_t)bytes_read;
         int just_overflowed = 0;
-        if (!t->overflow && t->total_bytes >= (size_t)BASH_OUTPUT_DRAIN_LIMIT) {
+        if (!t->overflow && t->total_bytes >= (size_t)SHELL_OUTPUT_DRAIN_LIMIT) {
             t->overflow = 1;
             just_overflowed = 1;
         }
@@ -140,7 +137,7 @@ static void task_drain(struct bg_job *job, void *arg)
         /* Stop a runaway producer here rather than on the main thread's next poll, which may
          * be minutes away. Safe: the reap is gated on the EOF this thread has not set yet. */
         if (just_overflowed)
-            bash_signal_process_tree(t->pid, SIGKILL);
+            shell_stop_tree(t->pid, SHELL_FORCE);
 
         /* write(2) outside the lock: the fd is drainer-owned for writing, and readers use
          * pread. Failure and progress land back under the lock. */
@@ -167,22 +164,22 @@ static void task_drain(struct bg_job *job, void *arg)
  * until EOF is what keeps the group signalable that long. */
 static void task_poll(struct task *t)
 {
-    long now = monotonic_ms();
+    int64_t now = monotonic_ms();
     struct task_shared_snapshot snap;
     task_snapshot(t, &snap);
 
     if (!t->exit_seen) {
-        if (bash_process_exit_seen(t->pid, &t->exit_seen) < 0 && errno == ECHILD)
+        if (shell_process_exit_seen(t->pid, &t->exit_seen) < 0 && errno == ECHILD)
             t->exit_seen = 1;
         /* Orphans holding the pipe past the shell's exit are killed, matching the launch
          * path's policy; an armed TERM grace defers to the escalation instead. */
         if (t->exit_seen && !snap.eof && !t->kill_deadline_ms) {
-            bash_signal_process_tree(t->pid, SIGKILL);
+            shell_stop_tree(t->pid, SHELL_FORCE);
             t->orphans_killed = 1;
         }
     }
     if (!t->done && t->kill_deadline_ms && now >= t->kill_deadline_ms) {
-        bash_signal_process_tree(t->pid, SIGKILL);
+        shell_stop_tree(t->pid, SHELL_FORCE);
         t->kill_deadline_ms = 0;
     }
     if (t->drainer && snap.eof) {
@@ -196,15 +193,9 @@ static void task_poll(struct task *t)
          * mid-cleanup, so completion waits for the escalation at the deadline. */
         if (t->kill_deadline_ms)
             return;
-        /* Anything still in the group closed its output and is untrackable; kill it while
-         * the unreaped zombie still reserves the group. Usually a no-op on the zombie. */
-        bash_signal_process_tree(t->pid, SIGKILL);
-        bash_shell_pgid_retract(t->pid);
-        int status = 0;
-        pid_t reaped;
-        while ((reaped = waitpid(t->pid, &status, 0)) < 0 && errno == EINTR)
-            ;
-        t->wait_status = reaped == t->pid ? status : 0;
+        /* Stop any descendants that closed their output before releasing the process tree. */
+        shell_stop_tree(t->pid, SHELL_FORCE);
+        t->wait_status = shell_reap(t->pid);
         t->done = 1;
         /* The reap may run long after the exit (the next prompt, minutes later); the
          * drainer's EOF stamp is the closest observation of the real finish. */
@@ -305,7 +296,7 @@ char *task_name_error(const char *name)
 }
 
 const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *name,
-                       long started_ms, int spool_fd, char *spool_path, size_t spooled_bytes,
+                       int64_t started_ms, int spool_fd, char *spool_path, size_t spooled_bytes,
                        int binary, int pipe_eof)
 {
     /* The cap also keeps the fatal-cleanup pgid table from ever filling. */
@@ -331,9 +322,11 @@ const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *
     pthread_mutex_init(&t->lock, NULL);
 
     /* Task descriptors outlive this tool call, so later commands must not inherit them. */
+#ifndef _WIN32
     fcntl(pipe_fd, F_SETFD, FD_CLOEXEC);
     if (spool_fd >= 0)
         fcntl(spool_fd, F_SETFD, FD_CLOEXEC);
+#endif
 
     if (pipe_eof) {
         close(pipe_fd);
@@ -363,7 +356,7 @@ const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *
 
 static void append_status_phrase(struct buf *out, struct task *t)
 {
-    long end_ms = t->done ? t->finished_ms : monotonic_ms();
+    int64_t end_ms = t->done ? t->finished_ms : monotonic_ms();
     char elapsed[32];
     format_duration(elapsed, sizeof(elapsed), end_ms - t->started_ms);
 
@@ -391,7 +384,7 @@ static void append_sanitized_path(struct buf *out, const char *path)
 static void append_gap_marker(struct buf *body, size_t omitted_bytes, const char *spool_path)
 {
     char size[16];
-    bash_format_byte_size(size, sizeof(size), omitted_bytes);
+    shell_format_byte_size(size, sizeof(size), omitted_bytes);
     char marker[64];
     snprintf(marker, sizeof(marker), "... [output truncated: omitted %s; full output: ", size);
     buf_append_str(body, marker);
@@ -399,7 +392,7 @@ static void append_gap_marker(struct buf *body, size_t omitted_bytes, const char
     buf_append_str(body, "] ...\n");
 }
 
-/* Head/tail cap over the undelivered range [from, to), reusing the sync bash slicers: keep a
+/* Head/tail cap over the undelivered range [from, to), reusing the sync shell slicers: keep a
  * small leading slice (the continuation point, often the first error) and spend most of the
  * budget on the trailing results, with the gap marker naming the log. */
 static void append_capped_range(struct task *t, size_t from, size_t to, struct buf *body)
@@ -412,9 +405,9 @@ static void append_capped_range(struct task *t, size_t from, size_t to, struct b
     struct buf tail;
     buf_init(&tail);
     size_t tail_bytes = 0, tail_lines = 0;
-    if (bash_read_tail_slice(t->spool_fd, (off_t)from, range, cap - head_cap,
-                             OUTPUT_CAP_LINES - head_lines_cap, &tail, &tail_bytes,
-                             &tail_lines) != 0) {
+    if (shell_read_tail_slice(t->spool_fd, (off_t)from, range, cap - head_cap,
+                              OUTPUT_CAP_LINES - head_lines_cap, &tail, &tail_bytes,
+                              &tail_lines) != 0) {
         buf_free(&tail);
         buf_append_str(body, "[output unavailable: log read failed]");
         return;
@@ -424,14 +417,14 @@ static void append_capped_range(struct task *t, size_t from, size_t to, struct b
     struct buf head;
     buf_init(&head);
     size_t head_bytes = 0, head_lines = 0;
-    bash_read_head_slice(t->spool_fd, (off_t)from, head_cap, head_lines_cap, tail_offset, &head,
-                         &head_bytes, &head_lines);
+    shell_read_head_slice(t->spool_fd, (off_t)from, head_cap, head_lines_cap, tail_offset, &head,
+                          &head_bytes, &head_lines);
 
     size_t gap_bytes = (size_t)(tail_offset - (off_t)from) - head_bytes;
     if (head_lines > 0 && gap_bytes > 0) {
-        bash_output_append_sanitized(body, head.data, head.len);
+        shell_output_append_sanitized(body, head.data, head.len);
         append_gap_marker(body, gap_bytes, t->spool_path);
-        bash_output_append_sanitized(body, tail.data ? tail.data : "", tail.len);
+        shell_output_append_sanitized(body, tail.data ? tail.data : "", tail.len);
     } else {
         /* No usable head: the tail reclaims the full budget. A short range comes back whole
          * here and earns no marker. */
@@ -439,12 +432,12 @@ static void append_capped_range(struct task *t, size_t from, size_t to, struct b
             buf_reset(&tail);
             tail_bytes = 0;
             tail_lines = 0;
-            bash_read_tail_slice(t->spool_fd, (off_t)from, range, cap, OUTPUT_CAP_LINES, &tail,
-                                 &tail_bytes, &tail_lines);
+            shell_read_tail_slice(t->spool_fd, (off_t)from, range, cap, OUTPUT_CAP_LINES, &tail,
+                                  &tail_bytes, &tail_lines);
         }
         if (tail_bytes < range)
             append_gap_marker(body, range - tail_bytes, t->spool_path);
-        bash_output_append_sanitized(body, tail.data ? tail.data : "", tail.len);
+        shell_output_append_sanitized(body, tail.data ? tail.data : "", tail.len);
     }
     buf_free(&head);
     buf_free(&tail);
@@ -454,7 +447,7 @@ static void append_capped_range(struct task *t, size_t from, size_t to, struct b
  * spooled bytes a live display already streamed; `marker` receives the note for withheld
  * content (binary, spool failure, overflow), which the stream never carries and must reach the
  * display even after streamed output. The log path is advertised only in the markers, matching
- * the sync bash convention. Returns nonzero when either buffer was filled. */
+ * the sync shell convention. Returns nonzero when either buffer was filled. */
 static int collect_new_output(struct task *t, struct buf *body, struct buf *marker)
 {
     struct task_shared_snapshot snap;
@@ -523,7 +516,7 @@ static void append_status_note(struct buf *out, struct task *t)
         snprintf(clause, sizeof(clause), "; no new output; nothing to collect]");
     } else {
         char size[16];
-        bash_format_byte_size(size, sizeof(size), pending);
+        shell_format_byte_size(size, sizeof(size), pending);
         snprintf(clause, sizeof(clause), "; %s%s output pending]", size,
                  snap.binary ? " binary" : "");
     }
@@ -590,31 +583,24 @@ static size_t resolve_targets(const char *const *ids, size_t n_ids, struct task 
 
 static void sleep_poll_interval(void)
 {
-    poll(NULL, 0, TASK_POLL_INTERVAL_MS);
+    sleep_ms(TASK_POLL_INTERVAL_MS);
 }
 
-static long deadline_after(long now_ms, long duration_ms)
-{
-    if (duration_ms < 0)
-        duration_ms = 0;
-    return duration_ms > LONG_MAX - now_ms ? LONG_MAX : now_ms + duration_ms;
-}
-
-/* SIGTERM with the bash grace window armed (task_poll escalates to SIGKILL at the deadline),
+/* SIGTERM with the shell grace window armed (task_poll escalates to SIGKILL at the deadline),
  * or SIGKILL outright when the grace is zero. */
-static void signal_task_stop(struct task *t, long now)
+static void signal_task_stop(struct task *t, int64_t now)
 {
-    long grace_ms = config_duration_ms("bash.timeout_grace");
+    long grace_ms = shell_stop_grace_ms();
     if (grace_ms > 0) {
-        bash_signal_process_tree(t->pid, SIGTERM);
+        shell_stop_tree(t->pid, SHELL_GRACEFUL);
         t->kill_deadline_ms = deadline_after(now, grace_ms);
     } else {
-        bash_signal_process_tree(t->pid, SIGKILL);
+        shell_stop_tree(t->pid, SHELL_FORCE);
     }
 }
 
 /* Forward the not-yet-displayed spooled bytes to the live display, exactly like a foreground
- * bash stream; the renderer applies its own elision. */
+ * shell stream; the renderer applies its own elision. */
 static void stream_new_spool(struct task *t, const struct task_shared_snapshot *snap,
                              tool_display_fn display, void *display_data, size_t *cursor,
                              int *displayed_body)
@@ -659,7 +645,7 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
         return error;
     }
 
-    long deadline = deadline_after(monotonic_ms(), timeout_ms);
+    int64_t deadline = deadline_after(monotonic_ms(), timeout_ms);
     int kill_sent = 0;
     size_t display_cursor = t->delivered_bytes;
     int displayed_body = 0;
@@ -675,7 +661,7 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
             break;
         /* The deadline outranks foreign completions: a kill request must fire even when a
          * pending completion could otherwise end the wait first. */
-        long now = monotonic_ms();
+        int64_t now = monotonic_ms();
         if (now >= deadline) {
             if (kill_on_timeout && !kill_sent) {
                 signal_task_stop(t, now);
@@ -752,7 +738,8 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
         buf_append_str(&footer,
                        t->done && final_snap.total_bytes == 0 ? "; no output" : "; no new output");
     if (stop == WAIT_TIMED_OUT)
-        buf_append_str(&footer, kill_sent ? " — did not exit after SIGKILL" : " — wait timed out");
+        buf_append_str(&footer,
+                       kill_sent ? " — did not exit after forced stop" : " — wait timed out");
     else if (stop == WAIT_INTERRUPTED)
         buf_append_str(&footer, " — wait interrupted");
     else if (stop == WAIT_OTHER_DONE)
@@ -760,7 +747,7 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
     buf_append_str(&footer, "]");
 
     /* The renderer shows only displayed bytes once a stream begins, so the footer must reach
-     * the display too (mirrors the sync bash suffix). */
+     * the display too (mirrors the sync shell suffix). */
     if (display) {
         if (displayed_body)
             display("\n", 1, display_data);
@@ -780,7 +767,7 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
  * task_poll when the grace deadline lapses. Returns the number of tasks signalled. */
 static size_t stop_targets(struct task **targets, size_t n_targets)
 {
-    long now = monotonic_ms();
+    int64_t now = monotonic_ms();
     size_t signalled = 0;
     for (size_t i = 0; i < n_targets; i++) {
         struct task *t = targets[i];
@@ -790,8 +777,8 @@ static size_t stop_targets(struct task **targets, size_t n_targets)
         signalled++;
     }
 
-    long grace_ms = config_duration_ms("bash.timeout_grace");
-    long deadline = deadline_after(deadline_after(now, grace_ms), TASK_KILL_MARGIN_MS);
+    long grace_ms = shell_stop_grace_ms();
+    int64_t deadline = deadline_after(deadline_after(now, grace_ms), TASK_KILL_MARGIN_MS);
     while (signalled > 0 && monotonic_ms() < deadline) {
         size_t still_running = 0;
         for (size_t i = 0; i < n_targets; i++) {
@@ -884,7 +871,7 @@ char *task_exit_note(void)
         size_t pending = snap.total_bytes - t->delivered_bytes;
         if (pending > 0) {
             char size[16];
-            bash_format_byte_size(size, sizeof(size), pending);
+            shell_format_byte_size(size, sizeof(size), pending);
             char clause[48];
             snprintf(clause, sizeof(clause), "; %s output discarded", size);
             buf_append_str(&out, clause);
@@ -914,7 +901,7 @@ void task_registry_shutdown(void)
      * rather than at its next poll timeout. Nothing is reaped yet, so signaling stays safe. */
     for (struct task *t = tasks; t; t = t->next)
         if (!t->done)
-            bash_signal_process_tree(t->pid, SIGKILL);
+            shell_stop_tree(t->pid, SHELL_FORCE);
     while (tasks) {
         struct task *t = tasks;
         tasks = t->next;
@@ -926,10 +913,8 @@ void task_registry_shutdown(void)
             t->drainer = NULL;
         }
         if (!t->done) {
-            bash_signal_process_tree(t->pid, SIGKILL);
-            bash_shell_pgid_retract(t->pid);
-            while (waitpid(t->pid, &t->wait_status, 0) < 0 && errno == EINTR)
-                ;
+            shell_stop_tree(t->pid, SHELL_FORCE);
+            t->wait_status = shell_reap(t->pid);
             t->done = 1;
         }
         task_free(t);

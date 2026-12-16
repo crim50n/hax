@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "agent_core.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,8 +21,10 @@
 #include "turn.h"
 #include "xalloc.h"
 #include "providers/registry.h"
+#include "system/clock.h"
 #include "terminal/interrupt.h"
-#include "tools/bash_env.h"
+#include "tools/shell.h"
+#include "tools/shell_env.h"
 #include "tools/task_registry.h"
 
 /* Dynamic environment and project guidance are appended by build_system_prompt. */
@@ -42,8 +45,8 @@ static const char DEFAULT_SYSTEM_PROMPT[] =
     "Prefer read/edit/write for ordinary file operations. Run unrelated commands as separate tool "
     "calls, several per response when independent, rather than joining them with `;`, `&&`, or "
     "`echo` separators: the user sees each call on its own, which keeps your work easy to follow "
-    "and steer. Bash remains useful for searches, pipelines, formatters, and bulk "
-    "transformations.\n"
+    "and steer. Use the " SHELL_TOOL_NAME " tool for searches, pipelines, formatters, and "
+    "bulk transformations.\n"
     "\n"
     "Keep changes focused on the request and consistent with the surrounding code. Avoid "
     "abstractions the change doesn't need. Use clear names and structure to show what the code "
@@ -56,7 +59,7 @@ static const char DEFAULT_SYSTEM_PROMPT[] =
     "change. Put minor points last. If you found no issues, say so briefly.";
 
 static const struct tool *const TOOLS[] = {
-    &TOOL_READ, &TOOL_EDIT, &TOOL_WRITE, &TOOL_BASH, &TOOL_TASK_WAIT,
+    &TOOL_READ, &TOOL_EDIT, &TOOL_WRITE, &TOOL_SHELL, &TOOL_TASK_WAIT,
 };
 #define N_TOOLS (sizeof(TOOLS) / sizeof(TOOLS[0]))
 
@@ -215,7 +218,7 @@ int agent_recording_enabled(const struct provider *provider)
 /* Keep subprocess inheritance synchronized at every settings-resolution point. */
 static void export_selection(const struct provider *provider, const struct agent_session *session)
 {
-    bash_env_set_selection(agent_provider_id(provider), session->model, session->effort);
+    shell_env_set_selection(agent_provider_id(provider), session->model, session->effort);
 }
 
 void agent_session_init(struct agent_session *session, struct provider *provider,
@@ -358,11 +361,11 @@ void agent_session_adopt(struct agent_session *session, struct session_loaded *l
     loaded->n_retired = 0;
 }
 
-void agent_session_add_worked(struct agent_session *session, long elapsed_ms)
+void agent_session_add_worked(struct agent_session *session, int64_t elapsed_ms)
 {
     if (elapsed_ms < 0)
         return;
-    session->worked_ms += elapsed_ms;
+    session->worked_ms = deadline_after(session->worked_ms, elapsed_ms);
     session->last_user_turn_ms = elapsed_ms;
 }
 
@@ -595,7 +598,7 @@ static void fill_provenance(struct turn_provenance *provenance, struct agent_ses
 }
 
 void agent_session_add_turn_usage(struct agent_session *session, const struct provider *provider,
-                                  const struct stream_usage *usage, long elapsed_ms,
+                                  const struct stream_usage *usage, int64_t elapsed_ms,
                                   const struct stream_response *response, enum item_origin origin)
 {
     struct turn_usage *turn_usage =

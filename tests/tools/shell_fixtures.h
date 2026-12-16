@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MIT */
-#ifndef HAX_TESTS_TOOLS_BASH_FIXTURES_H
-#define HAX_TESTS_TOOLS_BASH_FIXTURES_H
+#ifndef HAX_TESTS_TOOLS_SHELL_FIXTURES_H
+#define HAX_TESTS_TOOLS_SHELL_FIXTURES_H
 
 #include <stddef.h>
 
 #include "buf.h"
 
-/* Fixtures shared by the bash and task tool tests. Returned strings are allocated and owned by the
+/* Fixtures shared by the shell and task tool tests. Returned strings are allocated and owned by the
  * caller. */
 
 /* Producers must outlive the yield window to detach. Tests that also need initial output captured
@@ -17,8 +17,8 @@
  * cleanup to finish inside the grace set their own. */
 #define TEST_KILL_GRACE "10ms"
 
-/* Run the bash tool with `background` set; `escaped_command` is already JSON-escaped. */
-char *call_bash_background(const char *escaped_command);
+/* Run the shell tool with `background` set; `escaped_command` is already JSON-escaped. */
+char *call_shell_background(const char *escaped_command);
 
 /* Return the "tN" id from a detachment report, or NULL. */
 char *extract_task_id(const char *result);
@@ -56,4 +56,4 @@ struct display_capture {
 
 void append_display(const char *bytes, size_t len, void *data);
 
-#endif /* HAX_TESTS_TOOLS_BASH_FIXTURES_H */
+#endif /* HAX_TESTS_TOOLS_SHELL_FIXTURES_H */

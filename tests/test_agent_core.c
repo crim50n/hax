@@ -87,7 +87,7 @@ static void test_continue_marker_is_not_a_user_turn(void)
 static void test_find_tool(void)
 {
     EXPECT(agent_find_tool("read") == &TOOL_READ);
-    EXPECT(agent_find_tool("bash") == &TOOL_BASH);
+    EXPECT(agent_find_tool("bash") == &TOOL_SHELL);
     EXPECT(agent_find_tool("write") == &TOOL_WRITE);
     EXPECT(agent_find_tool("edit") == &TOOL_EDIT);
     EXPECT(agent_find_tool("nonexistent") == NULL);

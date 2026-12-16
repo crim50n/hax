@@ -39,39 +39,60 @@ like this.
 
 ## Install
 
-hax runs on Linux, macOS, FreeBSD, and OpenBSD; on Windows, use it under
-[WSL](https://learn.microsoft.com/en-us/windows/wsl/). The BSDs build from source only.
+hax runs on Linux, macOS, FreeBSD, OpenBSD, and Windows x64. The BSDs build from source only.
 
-With [Homebrew](https://brew.sh) (macOS or Linux):
+Download a build from [Releases](../../releases) or [build from source](#from-source).
 
-```sh
-brew install oleksandrchekhovskyi/hax/hax
+On Linux (x86_64 and aarch64) and macOS (Apple Silicon), unpack the `hax` binary into any
+directory on your `PATH`. The Linux binaries are fully static, and the macOS one needs only
+libraries that ship with macOS. If macOS refuses to run a binary downloaded through a browser,
+clear its quarantine flag with `xattr -d com.apple.quarantine hax`.
+
+### Windows x64
+
+Download the Windows zip from a release or the `binary-windows-x86_64` artifact from a successful
+[Actions run](../../actions). Extract `hax.exe` and run `.\hax.exe` in Windows Terminal.
+The executable uses the Windows certificate store and the built-in Windows PowerShell.
+No Bash, WSL, MSYS2, or extra DLLs are needed. The command tool is called `powershell` on
+Windows and `bash` on Unix.
+Set `HAX_POWERSHELL_PATH` to the path to `pwsh.exe` to use PowerShell 7.
+
+To build in PowerShell, put Git, a 64-bit MinGW-w64 GCC toolchain with POSIX threads
+(including `windres` and `strip`), Python 3.12+, Meson, Ninja, CMake and `pkg-config` on `PATH`:
+
+```powershell
+git clone https://github.com/crim50n/hax.git
+cd hax
+python scripts/build_windows.py
+.\build-windows\hax.exe --version
 ```
 
-On Arch Linux, hax is in the [AUR](https://aur.archlinux.org/packages/hax) as `hax`.
+The same [build script](scripts/build_windows.py) cross-compiles from Linux. On Debian or
+Ubuntu with Python 3.12+, install
+`gcc-mingw-w64-x86-64-posix meson ninja-build cmake pkg-config` and run
+`python3 scripts/build_windows.py`. The script downloads and verifies the sources of libcurl and
+jansson and links both into `build-windows/hax.exe`.
 
-Alternatively, prebuilt binaries for Linux (x86_64 and aarch64) and macOS (Apple Silicon) are
-available from the [latest release](https://github.com/OleksandrChekhovskyi/hax/releases/latest):
-unpack the `hax` binary into any directory on your `PATH`. The Linux binaries are fully static,
-and the macOS one needs only libraries that ship with macOS. If macOS refuses to run a binary
-downloaded through a browser, clear its quarantine flag with `xattr -d com.apple.quarantine hax`.
+The Windows port is experimental. It keeps past sessions until you delete them and supports
+PNG images and text on the clipboard. Unix job-control signals and Ctrl-Z suspension are unavailable.
 
 ### From source
 
-Building from source gives a binary linked against your system's shared libraries instead of
-the libraries the prebuilt binaries bundle:
+On Unix, building from source gives a binary linked against your system's shared libraries
+instead of the libraries the prebuilt binaries bundle:
 
 ```sh
-git clone https://github.com/OleksandrChekhovskyi/hax.git
+git clone https://github.com/crim50n/hax.git
 cd hax
 scripts/install_deps.sh   # Debian/Ubuntu, Fedora, Arch, openSUSE, Alpine, macOS, FreeBSD, OpenBSD
 make                      # the binary is now at ./build/hax
 make install              # optional; may prompt for sudo
 ```
 
-`scripts/install_deps.sh` installs the build dependencies — a C compiler, `libcurl`,
-`jansson`, `meson`, `ninja`, and `pkg-config` — plus `fzf`, which hax uses for `@file`
-completion when available. On other platforms, install those packages by hand and run `make`.
+[`scripts/install_deps.sh`](scripts/install_deps.sh) installs the build dependencies — a C
+compiler, `libcurl`, `jansson`, `meson`, `ninja`, and `pkg-config` — plus `fzf`, which hax uses
+for `@file` completion when available. On other platforms, install those packages by hand and
+run `make`.
 
 To run the latest source, `make symlink` links the built binary into `~/.local/bin`, so each
 `git pull && make` updates the `hax` on your `PATH`. To work on hax itself, see
@@ -129,10 +150,9 @@ and the setting reference.
 Optional companions that live outside the core binary, each a small Python CLI with a skill that
 tells hax when to use it:
 
-- [hax-web](https://github.com/OleksandrChekhovskyi/hax-web) — web search and readable page
-  fetching.
-- [hax-mcp](https://github.com/OleksandrChekhovskyi/hax-mcp) — tools of MCP servers, with
-  definitions entering the model's context only as a task needs them.
+- `hax-web` — web search and readable page fetching.
+- `hax-mcp` — tools of MCP servers, with definitions entering the model's context only as a
+  task needs them.
 
 ## More docs
 

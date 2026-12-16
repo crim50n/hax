@@ -20,6 +20,7 @@
 #include "providers/registry.h"
 #include "system/rand.h"
 #include "text/utf8.h"
+#include "tools/shell.h"
 #include "transport/api_error.h"
 #include "transport/http.h"
 
@@ -594,7 +595,8 @@ static int interactive_response(const struct context *context, stream_cb callbac
         return emit_done(callback, callback_user, unreported_usage());
     }
 
-    const char *tool_name = message_starts_with(user_message->text, "read") ? "read" : "bash";
+    const char *tool_name =
+        message_starts_with(user_message->text, "read") ? "read" : SHELL_TOOL_NAME;
     const char *argument_key = strcmp(tool_name, "read") == 0 ? "path" : "command";
     char *quoted = extract_backtick_text(user_message->text);
 

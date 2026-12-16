@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,7 +309,7 @@ int spawn_pipe_close(struct spawn_pipe *pipe)
 }
 
 /* EOF does not imply child exit, so retain the capture deadline while reaping. */
-static int wait_child_until(pid_t pid, long deadline_ms)
+static int wait_child_until(pid_t pid, int64_t deadline_ms)
 {
     const struct timespec poll_interval = {.tv_nsec = 5 * 1000000};
 
@@ -376,13 +377,13 @@ char *spawn_capture_stdout(const char *const *argv, size_t max_bytes, int timeou
     }
     close(pipe_fds[1]);
 
-    long deadline_ms = monotonic_ms() + timeout_ms;
+    int64_t deadline_ms = monotonic_ms() + timeout_ms;
     struct buf output;
     buf_init(&output);
     int capture_failed = 0;
     char chunk[65536];
     for (;;) {
-        long remaining_ms = deadline_ms - monotonic_ms();
+        int64_t remaining_ms = deadline_ms - monotonic_ms();
         if (remaining_ms <= 0) {
             capture_failed = 1;
             break;

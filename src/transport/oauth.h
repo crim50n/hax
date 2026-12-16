@@ -3,6 +3,7 @@
 #define HAX_TRANSPORT_OAUTH_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "transport/http.h"
 
@@ -47,7 +48,7 @@ enum oauth_redirect_result {
  * authorization code; on OAUTH_REDIRECT_DENIED `*detail_out` an owned human-readable reason.
  * `tick` is polled throughout, including mid-request, so cancellation stays prompt. */
 enum oauth_redirect_result oauth_listener_wait(struct oauth_listener *listener, const char *path,
-                                               const char *state, long deadline_ms,
+                                               const char *state, int64_t deadline_ms,
                                                http_tick_cb tick, void *tick_user, char **code_out,
                                                char **detail_out);
 

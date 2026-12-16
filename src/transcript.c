@@ -12,6 +12,7 @@
 #include "tool_schema.h"
 #include "xalloc.h"
 #include "render/diff_color.h"
+#include "system/fs.h"
 #include "system/locale.h"
 #include "terminal/ansi.h"
 #include "terminal/theme.h"
@@ -562,7 +563,7 @@ void transcript_log_init(void)
         return;
 
     /* The header is written later, once the session configuration is available. */
-    FILE *stream = fopen(path, "we");
+    FILE *stream = fopen(path, FS_WRITE_NOINHERIT);
     if (stream)
         fclose(stream);
 }
@@ -573,7 +574,7 @@ struct transcript_log *transcript_log_open(const char *system_prompt, const stru
     const char *path = config_str("transcript");
     if (!path || !*path)
         return NULL;
-    FILE *stream = fopen(path, "we");
+    FILE *stream = fopen(path, FS_WRITE_NOINHERIT);
     if (!stream) {
         hax_warn("HAX_TRANSCRIPT: cannot open '%s' for writing", path);
         return NULL;
@@ -606,7 +607,8 @@ void transcript_log_reset(struct transcript_log *log, const char *system_prompt,
     if (!log)
         return;
     /* freopen closes the old stream on failure; a later reset must recover with fopen. */
-    FILE *stream = log->stream ? freopen(log->path, "we", log->stream) : fopen(log->path, "we");
+    FILE *stream = log->stream ? freopen(log->path, FS_WRITE_NOINHERIT, log->stream)
+                               : fopen(log->path, FS_WRITE_NOINHERIT);
     if (!stream) {
         hax_warn("HAX_TRANSCRIPT: cannot truncate '%s' on /new", log->path);
         log->stream = NULL;

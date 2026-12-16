@@ -1,0 +1,71 @@
+name: Windows
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: binary (windows-x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install MinGW-w64 and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix meson ninja-build cmake pkg-config
+      # Only releases use a git-less snapshot so --version reports the declared version.
+      - name: Prepare release sources
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          grep -Fq "version: '${GITHUB_REF_NAME#v}'," meson.build
+          mkdir snapshot
+          git archive HEAD | tar -x -C snapshot
+      - name: Build native Windows x64 executable
+        working-directory: ${{ startsWith(github.ref, 'refs/tags/v') && 'snapshot' || '.' }}
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build-windows
+        run: |
+          python3 scripts/build_windows.py
+          LC_ALL=C x86_64-w64-mingw32-objdump -p "$BUILD_DIR/hax.exe" | grep 'DLL Name'
+      - name: Package
+        run: |
+          mkdir dist
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 -m zipfile -c "dist/hax-${GITHUB_REF_NAME#v}-windows-x86_64.zip" build-windows/hax.exe
+          else
+            cp build-windows/hax.exe dist/
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    name: test (windows-x86_64)
+    runs-on: windows-latest
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: binary-windows-x86_64
+          path: build-windows
+      - name: Unpack and verify release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          Expand-Archive -LiteralPath "build-windows/hax-$version-windows-x86_64.zip" -DestinationPath build-windows
+          if ((& .\build-windows\hax.exe --version) -ne "hax $env:GITHUB_REF_NAME") {
+            throw "Windows binary version does not match the tag"
+          }
+      - name: Test the packaged executable without Unix tools on PATH
+        shell: pwsh
+        run: python tests/e2e/test_windows.py build-windows/hax.exe
