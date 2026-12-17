@@ -23,6 +23,10 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 - Explicit background commands return immediately by default. When tasks finish, hax delivers
   unseen output and resumes at an idle prompt without losing your draft.
 
+### Security
+
+- Linux and Windows binaries include the security fixes in libcurl 8.24.0.
+
 ## [0.7.0+x3] - 2026-12-17
 
 ### Added

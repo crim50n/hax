@@ -32,8 +32,8 @@ endfunction()
 # Pinned; see "Version pins" in docs/releasing.md.
 set(JANSSON_VERSION 2.15.1)
 set(JANSSON_SHA256 0c7114dc0b2d22a670724a1f95922029d7077c19dbf79a584cb8084d2f267f2f)
-set(CURL_VERSION 8.23.0)
-set(CURL_SHA256 e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49)
+set(CURL_VERSION 8.24.0)
+set(CURL_SHA256 879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4)
 
 build_library("jansson-${JANSSON_VERSION}"
     "https://github.com/akheron/jansson/releases/download/v${JANSSON_VERSION}" "${JANSSON_SHA256}"
