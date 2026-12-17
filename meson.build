@@ -1,5 +1,5 @@
 project('hax', 'c',
-    version: '0.7.0+x3',
+    version: '0.7.0+x4',
     license: 'MIT',
     default_options: [
         'c_std=c11',
@@ -215,6 +215,7 @@ sources = files(
     'src/tools/shell_output.c',
     'src/tools/shell_process.c',
     'src/tools/shell_tool.c',
+    'src/tools/subagent.c',
     'src/tools/task_registry.c',
     'src/tools/task_wait.c',
     'src/tools/write.c',

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "agent_stream.h"
 #include "catalog.h"
 #include "config.h"
 #include "diag.h"
@@ -1180,6 +1181,44 @@ static char *sse_reply(const char *body)
                      strlen(body), body);
 }
 
+static int cancel_after_text(void *user)
+{
+    const struct agent_stream *stream = user;
+    return stream->assembly.has_text;
+}
+
+/* The finish and usage can arrive before [DONE]. Cancelling then still owes the usage. */
+static void test_cancelled_prepared_stream(void)
+{
+    struct loopback server = {0};
+    loopback_reply_ok(&server, 0,
+                      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"summary\"},"
+                      "\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":7000,"
+                      "\"completion_tokens\":10}}\n\n");
+    int port = loopback_start(&server);
+    EXPECT(port > 0);
+    if (port <= 0)
+        return;
+    char base_url[64];
+    snprintf(base_url, sizeof(base_url), "http://127.0.0.1:%d", port);
+    struct provider_def def = {.id = "test", .base_url = base_url};
+    struct provider *provider = http_provider_new(&def);
+    struct item message = {.kind = ITEM_USER_MESSAGE, .text = xstrdup("summarize")};
+    struct context context = {.items = &message, .n_items = 1};
+    struct prepared_stream *request = provider->prepare_stream(provider, &context, "model");
+    item_free(&message);
+    provider->destroy(provider);
+
+    struct agent_stream stream;
+    agent_stream_init(&stream);
+    agent_stream_prepared(&stream, request, cancel_after_text, &stream);
+    request->destroy(request);
+    loopback_stop(&server);
+    EXPECT(stream.attempts.count == 1);
+    EXPECT(stream.attempts.attempts[0].usage.input_tokens == 7000);
+    agent_stream_destroy(&stream);
+}
+
 /* A Messages stream that stops at max_tokens after `output_tokens` of reply. */
 static char *max_tokens_reply(int output_tokens)
 {
@@ -1292,6 +1331,7 @@ int main(void)
     test_catalog_routing_warning();
     test_unsupported_protocol_reported();
     test_overflow_phrases_classify_errors();
+    test_cancelled_prepared_stream();
     test_length_stop_at_sent_cap();
     T_REPORT();
 }

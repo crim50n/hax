@@ -230,7 +230,7 @@ provider-dependent.
 | `no_env` | `HAX_NO_ENV` | off | Omit the Environment section. |
 | `no_agents_md` | `HAX_NO_AGENTS_MD` | off | Omit discovered `AGENTS.md` files. |
 | `no_skills` | `HAX_NO_SKILLS` | off | Omit skill descriptions. |
-| `no_subagents` | `HAX_NO_SUBAGENTS` | off | Omit delegation guidance. |
+| `no_subagents` | `HAX_NO_SUBAGENTS` | off | Disable the subagent tool and delegation guidance. |
 | `no_tasks` | `HAX_NO_TASKS` | off | Disable managed background tasks. |
 
 `(none)` for `system_prompt` is stronger than an empty string: it sends no system message at all.
@@ -252,6 +252,8 @@ provider-dependent.
 | `keep_awake` | `HAX_KEEP_AWAKE` | on | Best-effort idle-sleep inhibition while a turn runs. |
 | `compact.auto` | `HAX_COMPACT_AUTO` | on | Automatically summarize the conversation near the context limit. |
 | `compact.threshold` | `HAX_COMPACT_THRESHOLD` | `85` | Context percentage that triggers automatic compaction. It triggers sooner when needed to keep 16k tokens, or a quarter of a small window, free. |
+| `compact.keep_tokens` | `HAX_COMPACT_KEEP_TOKENS` | `15000` | Approximate number of recent tokens to keep alongside the summary. Set to `0` to omit the excerpt. |
+| `compact.background` | `HAX_COMPACT_BACKGROUND` | on | Start preparing an automatic summary before the threshold. The provider may charge for an unused summary. |
 | `max_turns` | `HAX_MAX_TURNS` | `0` | Model round-trips per user turn before hax pauses (interactive) or aborts (one-shot). `0` is unlimited. |
 
 `theme=auto` respects `NO_COLOR`, terminal color support, and `COLORFGBG` when available. Terminals
@@ -319,11 +321,11 @@ Stopping a command on Windows stops its entire process tree immediately.
 | `bash.timeout` | `HAX_BASH_TIMEOUT` | `2m` | Default command timeout before detaching; `0` disables. |
 | `bash.timeout_max` | `HAX_BASH_TIMEOUT_MAX` | `30m` | Maximum timeout a model may request; `0` removes the cap. |
 | `bash.timeout_grace` | `HAX_BASH_TIMEOUT_GRACE` | `2s` | SIGTERM-to-SIGKILL grace period. |
-| `bash.background_yield` | `HAX_BASH_BACKGROUND_YIELD` | `5s` | Initial output window before explicit backgrounding detaches. |
+| `bash.background_yield` | `HAX_BASH_BACKGROUND_YIELD` | `0` | Wait for initial output before backgrounding; `0` returns immediately. |
 | `bash.shell` | `HAX_BASH_SHELL` | bash or sh | Shell executable used by the `bash` tool. |
 | `powershell.timeout` | `HAX_POWERSHELL_TIMEOUT` | `2m` | Default command timeout before detaching; `0` disables. |
 | `powershell.timeout_max` | `HAX_POWERSHELL_TIMEOUT_MAX` | `30m` | Maximum timeout a model may request; `0` removes the cap. |
-| `powershell.background_yield` | `HAX_POWERSHELL_BACKGROUND_YIELD` | `5s` | Initial output window before explicit backgrounding detaches. |
+| `powershell.background_yield` | `HAX_POWERSHELL_BACKGROUND_YIELD` | `0` | Wait for initial output before backgrounding; `0` returns immediately. |
 | `powershell.path` | `HAX_POWERSHELL_PATH` | Windows PowerShell | Executable used by the `powershell` tool. |
 | `task.wait_timeout` | `HAX_TASK_WAIT_TIMEOUT` | `10m` | Default wait for a background task. |
 | `task.max_running` | `HAX_TASK_MAX_RUNNING` | `32` | Maximum concurrent background tasks, up to 64. |
@@ -392,5 +394,6 @@ When model metadata has no output limit, `max_tokens` falls back internally to 3
 | `providers.llamacpp.api_key` | `HAX_LLAMACPP_API_KEY` | — | Bearer token when llama-server uses `--api-key`. |
 | `providers.llamacpp.port` | `HAX_LLAMACPP_PORT` | `9931` | llama-server port when no base URL is set. |
 | `providers.mock.script` | `HAX_MOCK_SCRIPT` | — | Mock-provider script path. |
+| `providers.mock.subagent_script` | `HAX_MOCK_SUBAGENT_SCRIPT` | — | Separate mock script for subagents. |
 
 Custom provider blocks are documented in [providers.md](./providers.md#custom-providers).

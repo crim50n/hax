@@ -6,6 +6,7 @@
 #include "provider.h"
 #include "turn.h"
 #include "transport/api_error.h"
+#include "transport/http.h"
 
 /* One provider request as the agent consumes it: the turn assembled from its events, the usage
  * of every served attempt, and the user's stop request applied while it streams. Every agent
@@ -34,6 +35,10 @@ struct agent_stream {
 
 void agent_stream_init(struct agent_stream *stream);
 void agent_stream_destroy(struct agent_stream *stream);
+
+/* Run one already prepared request into a freshly initialized stream, without UI callbacks. */
+void agent_stream_prepared(struct agent_stream *stream, struct prepared_stream *request,
+                           http_tick_cb tick, void *user);
 
 /* Stream one request into `stream`. The assembly, terminal usage, and error restart; attempts
  * accumulate across requests. `observer` (may be NULL) sees every event; its return value is

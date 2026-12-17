@@ -111,7 +111,68 @@ static void test_renders_labeled_text(void)
                              "[tool call: read]\n{\"path\":\"a.c\"}\n\n"
                              "[tool result]\ncontents\n[image: image/png, 2x2, 3 bytes]\n\n");
     EXPECT(text.tokens == text_token_estimate(text.text));
+    char *recent = compact_text_recent(window.items, window.count, LONG_MAX);
+    EXPECT_STR_EQ(recent, strstr(text.text, "[user]"));
+    free(recent);
     compact_text_destroy(&text);
+}
+
+static void test_recent_budget(void)
+{
+    struct window window = {0};
+    char *older = repeat("older", 1000);
+    char *output = repeat("output", 2000);
+    add_prompt(&window, older);
+    add_prompt_turn(&window, "inspect", output);
+    add_prompt(&window, "latest");
+    EXPECT(compact_text_recent(window.items, window.count, 0) == NULL);
+    char *recent = compact_text_recent(window.items, window.count, 700);
+    EXPECT(text_token_estimate(recent) <= 700);
+    EXPECT(recent && !strstr(recent, "older"));
+    EXPECT(recent && strstr(recent, "[user]\ninspect\n\n[tool call: read]"));
+    EXPECT(recent && strstr(recent, "bytes omitted"));
+    EXPECT(recent && strstr(recent, "[user]\nlatest"));
+    free(recent);
+    recent = compact_text_recent(window.items, window.count, 20);
+    EXPECT_STR_EQ(recent, "[user]\nlatest\n\n");
+    free(recent);
+    free(older);
+    free(output);
+}
+
+static void test_previous_excerpt_on_smaller_window(void)
+{
+    char *excerpt = repeat("tool output", 1000);
+    char *seed = xasprintf("keep this summary\n%s", excerpt);
+    struct window window = {0};
+    add(&window, (struct item){.kind = ITEM_USER_MESSAGE,
+                               .text = seed,
+                               .summary_bytes = strlen("keep this summary"),
+                               .origin = ITEM_ORIGIN_COMPACT_SEED});
+    add_prompt(&window, "latest prompt");
+    struct compact_text text = fit(&window, 300);
+    EXPECT(text.tokens <= 300);
+    EXPECT(strstr(text.text, "keep this summary") != NULL);
+    EXPECT(strstr(text.text, "omitted") != NULL);
+    EXPECT(strstr(text.text, "latest prompt") != NULL);
+    compact_text_destroy(&text);
+    free(seed);
+    free(excerpt);
+}
+
+static void test_recent_long_reply(void)
+{
+    char *body = repeat("中", 22000);
+    char *reply = xasprintf("%s final instruction", body);
+    struct window window = {0};
+    add(&window, (struct item){.kind = ITEM_ASSISTANT_MESSAGE, .text = reply});
+    char *recent = compact_text_recent(window.items, window.count, 15000);
+    EXPECT(recent && strstr(recent, "[assistant]") && strstr(recent, "final instruction"));
+    EXPECT(recent && utf8_is_valid(recent, strlen(recent)));
+    EXPECT(text_token_estimate(recent) >= 14990 && text_token_estimate(recent) <= 15000);
+    free(recent);
+    free(reply);
+    free(body);
 }
 
 /* Tool output goes first, and from the oldest turn: one clipped output is enough here. */
@@ -314,6 +375,9 @@ static void test_clips_older_prompts_only(void)
 int main(void)
 {
     test_renders_labeled_text();
+    test_recent_budget();
+    test_previous_excerpt_on_smaller_window();
+    test_recent_long_reply();
     test_clips_oldest_output_first();
     test_clipped_output_keeps_mostly_its_tail();
     test_dropped_outputs_clip_arguments();

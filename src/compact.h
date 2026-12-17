@@ -74,6 +74,16 @@ struct compact_result {
 void compact_run(const struct compact_params *params, struct compact_result *result);
 void compact_result_destroy(struct compact_result *result);
 
+/* Speculate once near the threshold after a successful response. Only the foreground may
+ * install a checkpoint. Cancellation joins the job and records any reported usage; pass a
+ * NULL provider only when destroying the history without logging it. */
+void compact_prepare(struct agent_session *session, struct provider *provider,
+                     struct session_log *log);
+/* Reap a finished request and record usage without applying the summary. Returns true if
+ * collected, so the caller can flush the logs at the same seam. */
+int compact_collect(struct agent_session *session, struct provider *provider);
+void compact_cancel(struct agent_session *session, struct provider *provider);
+
 /* Return whether `context_tokens` reaches the lower of `threshold_percent` of `context_limit` and
  * the limit minus a reserve for the summary and the next reply. The reserve is at most a quarter
  * of the limit, so a small window keeps most of its room. Invalid token counts, a non-positive

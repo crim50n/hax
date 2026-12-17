@@ -15,12 +15,16 @@ struct compact_text {
 };
 
 /* Render items[0, n_items) within `max_tokens` estimated tokens (LONG_MAX for no limit),
- * shortening the oldest turns first and marking each removal in place. A previous seed and the
+ * shortening the oldest turns first and marking each removal in place. A previous summary and the
  * latest typed prompt stay whole, and the newest turn is never left out. Returns 0, or -1 with
  * `out` zeroed when the text cannot be shortened that far. */
 int compact_text_fit(const struct item *items, size_t n_items, long max_tokens,
                      struct compact_text *out);
 
 void compact_text_destroy(struct compact_text *text);
+
+/* A labeled excerpt for a checkpoint. Keep the newest turns first, omitting earlier seeds.
+ * With LONG_MAX the whole interval is required: none of it has been summarized yet. */
+char *compact_text_recent(const struct item *items, size_t count, long budget);
 
 #endif /* HAX_COMPACT_TEXT_H */

@@ -29,6 +29,7 @@ def test_stays_up_while_a_collapsed_tool_runs() -> None:
         [bash] cat fifo
 
         {*}...
+        ctrl-b background
         """
     )
 
@@ -60,6 +61,7 @@ def test_stays_below_a_running_tools_output() -> None:
         ╵ 2
 
         {*}...
+        ctrl-b background
         """
     )
     # A blank line fills the head preview, but nothing newer replaces 4 yet.
@@ -78,6 +80,7 @@ def test_stays_below_a_running_tools_output() -> None:
         ╵ 4
 
         {*}...
+        ctrl-b background
         """
     )
     term.write_fifo(term.workdir / "fifo", "next\n")

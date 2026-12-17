@@ -79,6 +79,8 @@ Conversation records, in order. `kind` is one of:
 `origin` marks synthetic records: `compact_seed` (a compaction summary), `continuation`,
 `interrupted`, `skipped`, `refused`, `summarized`, `task_note` (a background-task report), and
 `compaction` (a `turn_usage` record for a summarization request rather than an agent turn).
+On a `compact_seed`, the optional `summary_bytes` is the byte offset in `text` where the recent
+conversation excerpt starts.
 Items without `origin` are ordinary typed or streamed content. `inherited: true` marks items
 `/fork` copied from the source session: context this conversation reads but did not pay for.
 

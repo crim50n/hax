@@ -16,7 +16,7 @@ struct raw_mode {
 
 int raw_enable(struct raw_mode *saved);
 void raw_restore(const struct raw_mode *saved);
-/* Read one UTF-8 byte; negative timeout waits indefinitely. 0 on EOF/timeout, -1 on error. */
+/* Read one UTF-8 byte; negative timeout waits indefinitely. 0 on timeout, -1 on EOF/error. */
 int raw_read(unsigned char *out, int timeout_ms);
 
 #endif /* HAX_TERMINAL_RAW_H */

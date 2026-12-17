@@ -4,6 +4,7 @@
 
 /* The child environment stamp and startup guard must use the same recursion cap. */
 #define HAX_SUBAGENT_MAX_DEPTH 3
+int shell_child_depth(void);
 
 /* Publish the effective provider selection for child processes. A NULL or empty provider clears
  * the export; NULL model and effort values are exported as empty strings. Called only on the

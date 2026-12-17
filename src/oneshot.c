@@ -31,6 +31,7 @@
 #include "terminal/ansi.h"
 #include "terminal/interrupt.h"
 #include "tools/shell_process.h"
+#include "tools/subagent.h"
 
 /* 128 + SIGINT, the shell convention for an interrupted command. */
 #define ONESHOT_EXIT_INTERRUPTED 130
@@ -45,7 +46,8 @@ struct oneshot_state {
     size_t run_from_retired;
     int64_t started_ms;
     long context_tokens;
-    int json;           /* stream conversation records as JSONL on stdout */
+    int json; /* stream conversation records as JSONL on stdout */
+    int worker;
     int json_opened;    /* the opening session record has been streamed */
     size_t json_cursor; /* session items already streamed */
     int json_errno;     /* first stream-write failure; 0 while the stream is healthy */
@@ -153,7 +155,7 @@ static void emit_json_session_record(struct oneshot_state *state)
 
 static void emit_json_opening(struct oneshot_state *state)
 {
-    if (!state->json_opened) {
+    if (!state->worker && !state->json_opened) {
         emit_json_session_record(state);
         state->json_opened = 1;
     }
@@ -161,6 +163,8 @@ static void emit_json_opening(struct oneshot_state *state)
 
 static void emit_json_items(struct oneshot_state *state)
 {
+    if (state->worker)
+        return;
     emit_json_opening(state);
     while (!state->json_errno && state->json_cursor < state->session.n_items)
         emit_json_record(state, item_to_json(&state->session.items[state->json_cursor++]));
@@ -256,6 +260,8 @@ static void emit_json_result(struct oneshot_state *state, const struct agent_loo
             json_object_set_new(record, "cost_estimated", json_true());
     }
     json_set_string(record, "session_id", session_log_resume_hint(state->session_log));
+    if (state->worker)
+        json_object_set_new(record, "consumed", json_integer(subagent_input_position()));
     emit_json_record(state, record);
 }
 
@@ -575,6 +581,8 @@ static void run_user_turn(struct oneshot_state *state, const char *prompt, int m
         .slog = state->session_log,
         .max_turns = max_turns,
         .continued = continued,
+        .join_subagents = 1,
+        .subagent_worker = state->worker,
         .hooks =
             {
                 .user = state,
@@ -583,6 +591,8 @@ static void run_user_turn(struct oneshot_state *state, const char *prompt, int m
                 .compact = auto_compact,
             },
     };
+    if (state->worker)
+        loop_params.hooks.take_steering = subagent_read_prompt;
     if (state->json) {
         loop_params.hooks.turn_begin = json_turn_begin;
         loop_params.hooks.tool_seen = json_tool_seen;
@@ -658,10 +668,13 @@ int oneshot_run(struct provider *provider, const char *prompt, const struct hax_
         .provider = provider,
         .context_tokens = -1,
         .json = options->json,
+        .worker = options->worker,
     };
 
     if (start_run(&state, prompt, options) != 0 || settle_selection(&state) != 0) {
         end_graceful_window();
+        if (state.worker)
+            subagent_startup_error("cannot initialize subagent model or session");
         oneshot_state_destroy(&state);
         return 1;
     }

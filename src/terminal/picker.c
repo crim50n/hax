@@ -605,6 +605,11 @@ long picker_run(const struct picker_opts *options)
         if (read_byte_blocking(&byte) <= 0)
             break;
 
+        if (byte == 0x04 && options->alternate && picker.core.match_count) {
+            *options->alternate = 1;
+            result = (long)picker.core.matches[picker.core.selection];
+            break;
+        }
         enum picker_input_result input_result = process_input_byte(&picker.core, byte);
         if (input_result == PICKER_INPUT_CANCEL)
             break;

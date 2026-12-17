@@ -174,6 +174,7 @@ enum cli_parse_result cli_parse(int argc, char **argv, struct cli_options *optio
         OPT_JSON,
         OPT_USAGE,
         OPT_MD,
+        OPT_WORKER,
     };
     static const struct option long_options[] = {
         {"help", no_argument, NULL, 'h'},
@@ -191,6 +192,7 @@ enum cli_parse_result cli_parse(int argc, char **argv, struct cli_options *optio
         {"preset", required_argument, NULL, OPT_PRESET},
         {"usage", no_argument, NULL, OPT_USAGE},
         {"md", optional_argument, NULL, OPT_MD},
+        {"subagent-worker", no_argument, NULL, OPT_WORKER},
         {NULL, 0, NULL, 0},
     };
 
@@ -249,6 +251,11 @@ enum cli_parse_result cli_parse(int argc, char **argv, struct cli_options *optio
             break;
         case OPT_NO_SESSION:
             options->no_session = 1;
+            break;
+        case OPT_WORKER:
+            options->agent_options.worker = 1;
+            options->agent_options.json = 1;
+            options->one_shot = 1;
             break;
         case OPT_JSON:
             options->agent_options.json = 1;

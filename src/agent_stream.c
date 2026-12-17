@@ -10,6 +10,7 @@
 #include "turn.h"
 #include "xalloc.h"
 #include "transport/api_error.h"
+#include "transport/http.h"
 
 static const struct stream_usage UNREPORTED_USAGE = {-1, -1, -1, -1, -1, -1};
 
@@ -68,6 +69,13 @@ static int sink_tick(void *user)
 {
     struct stream_sink *sink = user;
     return agent_signal_stops(sink->poll(sink->poll_user), &sink->stream->assembly);
+}
+
+void agent_stream_prepared(struct agent_stream *stream, struct prepared_stream *request,
+                           http_tick_cb tick, void *user)
+{
+    struct stream_sink sink = {.stream = stream};
+    request->run(request, sink_on_event, &sink, tick, user);
 }
 
 void agent_stream_request(struct agent_stream *stream, struct provider *provider,

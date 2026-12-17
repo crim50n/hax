@@ -107,6 +107,7 @@ struct input {
     int exit_armed;
 
     char *preseed; /* owned; consumed by the next input_readline */
+    size_t preseed_cursor;
 };
 
 /* Result of input_core_compute_layout. All fields are 0-indexed offsets

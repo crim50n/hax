@@ -7,6 +7,22 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ## [Unreleased]
 
+## [0.7.0+x4] - 2026-12-17
+
+### Added
+
+- Delegate work to background subagents. Their answers come back automatically. Use `/tasks send`
+  to steer a running subagent or continue a recorded one.
+- Move a running command or wait to the background with Ctrl-B or Ctrl-X then B. Use `/tasks open`
+  to preview output, message a subagent or stop a task.
+
+### Changed
+
+- Compaction keeps about 15,000 tokens of recent conversation alongside the summary. To reduce
+  waiting, hax can prepare the summary in the background before automatic compaction is due.
+- Explicit background commands return immediately by default. When tasks finish, hax delivers
+  unseen output and resumes at an idle prompt without losing your draft.
+
 ## [0.7.0+x3] - 2026-12-17
 
 ### Added

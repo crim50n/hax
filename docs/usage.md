@@ -113,7 +113,10 @@ Type `/help` for the authoritative live list.
 | `/config [key [value]]` | Inspect settings or change one for this process. |
 | `/compact [focus]` | Summarize older context, optionally emphasizing a focus. |
 | `/copy` | Copy the latest assistant response. |
-| `/tasks [kill <id>... \| kill all]` | List or stop background tasks. |
+| `/tasks` | List background commands and subagents. |
+| `/tasks open` | Pick a task to inspect, steer or stop. |
+| `/tasks send <id> <message>` | Send a follow-up to a subagent. |
+| `/tasks kill <id>...` | Stop selected tasks. Use `/tasks kill all` to stop them all. |
 | `/session` | Show the session's selection and usage totals. |
 | `/usage` | Query provider account/subscription usage when supported. |
 | `/login [provider]` | Log in to a provider account with a hax-managed token (ChatGPT/codex). |
@@ -139,6 +142,8 @@ The editor supports common readline-style movement and history keys. Notable hax
 | Enter | Submit; while working, steer. At a paused empty prompt, continue. |
 | Ctrl-X then Enter | Queue a prompt for after the current task. |
 | Ctrl-X then Q | Manage queued prompts while working. |
+| Ctrl-B | With an empty draft, move a running command or wait to the background. |
+| Ctrl-X then B | Do the same while keeping your draft. |
 | Shift-Enter | Insert a newline if the terminal sends LF for it. |
 | Up / Down | Recall previous/next prompts. |
 | Ctrl-R | Search prompt history. |
@@ -293,20 +298,34 @@ neither.
 
 ## Background tasks and delegation
 
-Long-running commands may detach into managed background tasks instead of being killed at the command
-timeout. `/tasks` shows them. The model can wait for a task, collect its output, or stop it; completed
-tasks are reported without polling. Tasks belong to the conversation and are stopped when you leave
-it. In one-shot mode, tasks not awaited before the final answer are stopped.
+Commands normally run in the foreground. After two minutes by default, a command that is still
+running moves to the background. Ask hax to start it in the background to skip the wait. To move
+a running command or a `task_wait` to the background yourself, press Ctrl-B with an empty draft,
+or Ctrl-X then B with any draft. While editing, Ctrl-B still moves the cursor left.
+
+When a task finishes, hax sends its status and any output the model hasn't seen yet, once.
+The model gets the report before its next request, after any current batch of tools. At an idle
+prompt, hax resumes automatically and keeps your draft and cursor position. If you paused or
+interrupted a turn, or it stopped on an error or turn limit, press Enter to continue.
+
+Use `/tasks open` to pick a task. Enter shows a command's output so far or starts a message to
+a subagent. Ctrl-D stops the selected task. Esc closes the list.
+
+Ask hax to delegate independent work to subagents. Each starts in the background with its own
+conversation in the same directory. The `general` role inherits the current provider, model and
+effort by default. `explore` and `review` can only use `read`; include the file paths they need.
+Presets with a description are advertised as roles; `preset:<name>` selects a preset even if
+its name matches a built-in role.
+
+Use `/tasks send t1 check the tests too` to steer a running subagent before its next request.
+You can also continue a finished subagent by ID if its session was recorded. Subagent sessions
+are separate from the conversations offered by `/resume` and `-c`. Task IDs belong to the current
+conversation. Leaving it, forking or undoing stops outstanding work. In one-shot mode, hax waits for
+subagents to report before finishing, but stops outstanding shell commands at exit.
 
 Set `no_tasks` to disable this behavior and make command timeouts kill the command. Related timeout
 and concurrency settings are listed under Tools and transport in
 [configuration.md](./configuration.md#tools-and-transport).
-
-When explicitly asked to use subagents, hax can run additional `hax -p` processes as background
-tasks. They inherit the current provider/model/effort by default. Presets with a `description` are
-advertised to the model as named roles; favorite-only presets remain private picker shortcuts. Keep
-delegation for independent work that benefits from parallel context — ordinary small tasks are
-faster and cheaper in one conversation.
 
 ## Context, compaction, and usage
 
@@ -320,10 +339,19 @@ asks the provider for account-level usage, such as subscription limits or remain
 supported; `hax --usage` does the same without starting a conversation.
 
 Automatic compaction summarizes the older part of the conversation as it nears a known context
-window: at 85%, or earlier on a small window to leave room for the summary. It runs only when the
-conversation goes on, so a conversation you leave is never summarized for nothing. Use `/compact`
-earlier when the conversation has accumulated obsolete exploration, optionally naming what the
-summary must preserve. Manual compaction works even when the model's context limit is unknown.
+window: at 85%, or earlier on a small window to leave room for the summary. Use `/compact` earlier
+when the conversation has accumulated obsolete exploration, optionally naming what the summary
+must preserve. Manual compaction works even when the model's context limit is unknown.
+
+Alongside the summary, hax keeps a text excerpt of recent messages and tool results, up to about
+15,000 tokens. The excerpt can be shorter for small windows or long turns. Images appear as
+placeholders. Set `compact.keep_tokens` to `0` to omit the excerpt.
+
+To reduce the wait, hax can start preparing a summary in the background up to 60,000 tokens before
+the threshold. It applies the summary only when compaction is due, keeping subsequent messages even
+if the excerpt is off. If too much has changed, a new image arrived, or preparation failed, hax
+summarizes again. The provider may charge for a prepared summary even if you leave the conversation
+before using it. Set `compact.background` to `off` to wait until compaction is due.
 
 If the conversation outgrows the context window, even one whose size hax does not know, hax
 compacts it and carries on; with automatic compaction off, `/compact` recovers it. A conversation

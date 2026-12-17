@@ -16,6 +16,9 @@
 
 #define SESSION_FORMAT_VERSION 1
 
+/* Select a separate session bucket before a worker resolves its resume id. */
+void session_use_worker_storage(int read_only);
+
 /* Returns a new JSON reference. NULL item fields are omitted. */
 json_t *item_to_json(const struct item *item);
 

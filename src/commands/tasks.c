@@ -9,12 +9,14 @@
 #include "config.h"
 #include "xalloc.h"
 #include "terminal/ansi.h"
+#include "terminal/picker.h"
 #include "terminal/ui.h"
 #include "terminal/width.h"
 #include "text/completion.h"
 #include "text/display_safe.h"
 #include "text/fmt.h"
 #include "text/width.h"
+#include "tools/subagent.h"
 #include "tools/task_registry.h"
 
 static void kill_tasks(const char *arguments)
@@ -76,6 +78,18 @@ void tasks_choices(const char *preceding, struct completion *choices)
         return;
     if (!*preceding) {
         completion_add(choices, "kill");
+        completion_add(choices, "open");
+        if (!config_bool("no_subagents"))
+            completion_add(choices, "send");
+        return;
+    }
+    if (!strcmp(preceding, "send")) {
+        struct task_info *tasks = NULL;
+        size_t count = task_list(&tasks);
+        for (size_t i = 0; i < count; i++)
+            if (tasks[i].subagent && tasks[i].running)
+                completion_add(choices, tasks[i].id);
+        free(tasks);
         return;
     }
     const char *named = kill_arguments(preceding);
@@ -93,6 +107,68 @@ void tasks_choices(const char *preceding, struct completion *choices)
     free(tasks);
 }
 
+char *tasks_open(void)
+{
+    struct task_info *tasks = NULL;
+    size_t count = task_list(&tasks);
+    struct picker_item *items = xcalloc(count ? count : 1, sizeof(*items));
+    for (size_t i = 0; i < count; i++) {
+        char *label = flatten_for_display(tasks[i].command);
+        items[i].label = xasprintf("%s  %s", tasks[i].id, label);
+        free(label);
+        items[i].detail = tasks[i].subagent ? "agent" : "shell";
+        items[i].description = tasks[i].subagent ? "Enter send follow-up · Ctrl-D stop"
+                                                 : "Enter show output · Ctrl-D stop";
+    }
+    int stop = 0;
+    long choice = picker_run(&(struct picker_opts){.title = "Background tasks",
+                                                   .items = items,
+                                                   .item_count = count,
+                                                   .empty_message = "no background tasks",
+                                                   .alternate = &stop});
+    char *seed = NULL;
+    if (choice >= 0) {
+        const char *id = tasks[choice].id;
+        if (stop) {
+            size_t stopped = task_stop(&id, 1);
+            printf("  stopped %zu task%s\n", stopped, stopped == 1 ? "" : "s");
+        } else if (tasks[choice].subagent)
+            seed = xasprintf("/tasks send %s ", id);
+        else {
+            char *text = task_preview(id);
+            if (text)
+                puts(text);
+            free(text);
+        }
+    }
+    for (size_t i = 0; i < count; i++)
+        free((char *)items[i].label);
+    free(items);
+    free(tasks);
+    return seed;
+}
+
+static void send_follow_up(const char *argument)
+{
+    const char *id = argument + strspn(argument, " \t");
+    size_t len = strcspn(id, " \t");
+    const char *text = id + len;
+    text += strspn(text, " \t");
+    if (!len || !*text) {
+        ui_error("usage: /tasks send <id> <message>");
+        return;
+    }
+    char *name = xstrdup(id);
+    name[len] = '\0';
+    char *result = subagent_send(name, text);
+    if (result[0] == '{')
+        ui_note("sent to %s", name);
+    else
+        ui_error("%s", result);
+    free(result);
+    free(name);
+}
+
 void tasks_command(const char *argument)
 {
     if (config_bool("no_tasks")) {
@@ -103,8 +179,11 @@ void tasks_command(const char *argument)
         const char *named = kill_arguments(argument);
         if (named)
             kill_tasks(named);
+        else if (!strncmp(argument, "send", 4) &&
+                 (!argument[4] || isspace((unsigned char)argument[4])))
+            send_follow_up(argument + 4);
         else
-            ui_error("usage: /tasks [kill <id>... | kill all]");
+            ui_error("usage: /tasks [kill <id>... | kill all | open | send <id> <message>]");
         return;
     }
 

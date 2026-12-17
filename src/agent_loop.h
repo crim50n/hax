@@ -124,6 +124,9 @@ struct agent_loop_params {
      * the previous seam rather than following a fresh user message, so it owes a turn boundary
      * like a follow-up turn does. */
     int continued;
+    /* A headless parent has no idle editor to wake when a child reports. */
+    int join_subagents;
+    int subagent_worker; /* do not start speculative work in a delegated session */
     struct agent_loop_hooks hooks;
 };
 

@@ -23,6 +23,8 @@ struct picker_opts {
     size_t initial_index;      /* defaults to 0 */
     /* Show a clipped label in full below the list. */
     int repeat_clipped_label;
+    /* Optional second action. Ctrl-D accepts the current item and sets this flag. */
+    int *alternate;
 };
 
 /* Opens an interactive, type-to-filter list and returns an index into `items`. The filter matches

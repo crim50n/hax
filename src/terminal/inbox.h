@@ -13,6 +13,13 @@ struct input;
 struct inbox *inbox_new(int (*is_command)(const char *line));
 void inbox_free(struct inbox *box);
 
+/* A request belongs only to the currently blocking tool. */
+void inbox_allow_background(int enabled);
+int inbox_take_background(void);
+
+/* Move an unfinished idle prompt into the live editor before arming the watcher. */
+void inbox_resume_draft(struct inbox *box, const struct input *input);
+
 enum inbox_signal {
     INBOX_NONE,
     INBOX_PAUSE,

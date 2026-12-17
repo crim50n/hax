@@ -2,6 +2,7 @@
 #include "terminal/inbox.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,31 @@ struct inbox {
     size_t selected; /* relative to the queued range */
     int slash_warning;
 };
+
+enum background_state {
+    BACKGROUND_DISABLED,
+    BACKGROUND_ALLOWED,
+    BACKGROUND_REQUESTED,
+};
+
+static atomic_int background_state;
+
+void inbox_allow_background(int enabled)
+{
+    atomic_store(&background_state, enabled ? BACKGROUND_ALLOWED : BACKGROUND_DISABLED);
+}
+
+int inbox_take_background(void)
+{
+    int expected = BACKGROUND_REQUESTED;
+    return atomic_compare_exchange_strong(&background_state, &expected, BACKGROUND_ALLOWED);
+}
+
+void inbox_resume_draft(struct inbox *box, const struct input *input)
+{
+    input_core_set_buffer(box->editor, input->buf);
+    box->editor->cursor = input->cursor;
+}
 
 struct inbox *inbox_new(int (*is_command)(const char *line))
 {
@@ -88,6 +114,8 @@ size_t inbox_restore(struct inbox *box, struct input *input)
     if (in->len) {
         char *text = utf8_sanitize(in->buf, in->len);
         input_set_preseed(input, text);
+        if (in->cursor <= strlen(text))
+            input->preseed_cursor = in->cursor;
         free(text);
     }
     input_core_set_buffer(in, "");
@@ -191,6 +219,9 @@ static enum inbox_signal edit(struct inbox *box, unsigned char key, enum input_a
     } else if (leader && (key == 'q' || key == 'Q')) {
         box->browsing = box->count > box->steering;
         box->selected = 0;
+    } else if ((leader && (key == 'b' || key == 'B')) || (key == INPUT_KEY_CTRL('B') && !in->len)) {
+        int expected = BACKGROUND_ALLOWED;
+        atomic_compare_exchange_strong(&background_state, &expected, BACKGROUND_REQUESTED);
     } else if (key == '\r') {
         submit(box, leader);
     } else if (key == INPUT_KEY_CTRL('C')) {
@@ -308,10 +339,12 @@ void inbox_preview(struct inbox *box, int columns, struct buf *pending, struct b
     else if (box->slash_warning)
         buf_append_str(draft, "Slash commands need an idle prompt · esc pause");
     else if (box->leader_until > monotonic_ms())
-        buf_append_str(draft, "ctrl-x · enter queue · q manage");
+        buf_append_str(draft, "ctrl-x · enter queue · q manage · b background");
     else if (box->editor->len)
         preview_editor(box->editor, columns, draft);
     else if (queued)
         buf_append_str(draft, ANSI_DIM "enter steer first · ctrl-x q manage" ANSI_RESET);
+    else if (atomic_load(&background_state) == BACKGROUND_ALLOWED)
+        buf_append_str(draft, ANSI_DIM "ctrl-b background" ANSI_RESET);
     pthread_mutex_unlock(&box->mutex);
 }

@@ -21,6 +21,18 @@ long shell_stop_grace_ms(void);
  * and must reap the process. On failure return an allocated error message. */
 char *shell_start(const char *command, pid_t *pid, int *output_fd);
 
+#ifndef _WIN32
+/* Borrow argv[0] for systems without a kernel path to the running executable. */
+void subagent_set_program(const char *program);
+#endif
+
+/* Run this same executable directly with the private request file as stdin. The optional
+ * arguments are validated preset and resume switches, never shell text. */
+char *subagent_start(int input_fd, const char *preset, const char *resume, pid_t *pid,
+                     int *output_fd);
+/* Ask the worker to kill its own process groups before escalating to a forced stop. */
+void subagent_stop(pid_t pid);
+
 /* Observe exit without releasing the process tree. Return -1 on error. */
 int shell_process_exit_seen(pid_t pid, int *exit_seen);
 

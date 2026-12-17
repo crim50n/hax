@@ -16,7 +16,9 @@ void input_free(struct input *in);
 /* Return a malloc'd message, which may contain '\n'; return NULL on EOF or a double Ctrl-C quit,
  * after erasing the prompt so the cursor rests where it began. Ctrl-C with text clears the buffer
  * and editing continues. */
-char *input_readline(struct input *in, const char *prompt);
+/* With a wake callback, an idle tty may yield an empty string without submitting the draft.
+ * The callback runs on the input thread and must not write to the terminal. */
+char *input_readline(struct input *in, const char *prompt, int (*wake)(void));
 
 /* Read through the end marker after a bracketed paste starts. Returns an owned body. */
 char *input_read_paste(void);

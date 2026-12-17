@@ -14,7 +14,7 @@
 int stream_retry_run(const struct stream_retry *request, stream_cb callback, void *callback_user,
                      http_tick_cb tick, void *tick_user)
 {
-    struct retry_policy policy = retry_policy_default();
+    struct retry_policy policy = request->policy ? *request->policy : retry_policy_default();
     struct http_response response = {0};
     int parser_live = 0;
     int result = -1;
@@ -78,7 +78,10 @@ int stream_retry_run(const struct stream_retry *request, stream_cb callback, voi
         }
     }
 
-    if (!response.cancelled) {
+    if (response.cancelled) {
+        if (parser_live && request->finalize_on_cancel)
+            request->parser_finalize(request->ctx);
+    } else {
         int status_2xx = response.status >= 200 && response.status < 300;
         int incomplete = request->parser_complete && !request->parser_complete(request->ctx);
         if (status_2xx && (result == 0 || !incomplete)) {

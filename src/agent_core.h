@@ -32,6 +32,7 @@ struct hax_opts {
     const char *resume_path;   /* borrowed session path; NULL starts a new session */
     int provider_autoselected; /* show the one-shot provider-selection banner */
     int json;                  /* one-shot: stream conversation records as JSONL on stdout */
+    int worker;                /* private subagent request/response channel */
 };
 
 /* Replace the tools that agent_find_tool resolves and new sessions advertise. `table` is borrowed
@@ -79,6 +80,7 @@ struct agent_session {
      * Reconfiguration, a settings change, a reset, or a history cut also clears it, since each
      * can change whether a summary fits. Not persisted. */
     int compact_failures;
+    struct compact_pending *pending_summary;
 };
 
 /* Initialize a session. A missing model is valid so the interactive frontend can prompt for one. */

@@ -112,4 +112,65 @@ def test_paste_during_stream() -> None:
     term.wait_for("❯ /new")
 
 
+def test_background_wakes_idle_editor() -> None:
+    term = working()
+    term.wait_for("ctrl-b background")
+    term.send("C-b")
+    term.wait_for("First answer.")
+    term.type("drft")
+    term.send("C-b", "C-b")
+    term.wait_for("❯ drft")
+    term.write_fifo(term.workdir / "fifo", "delivered once\n")
+    term.wait_for("Second answer.")
+    term.wait_for("❯ drft")
+    term.type("a")
+    term.wait_for("❯ draft")
+    screen = term.screen()
+    harness.expect(screen.count("delivered once") == 1, screen)
+    harness.expect("▌ drft" not in screen, screen)
+
+
+def test_background_with_draft() -> None:
+    term = working()
+    term.type("draf")
+    term.send("C-x", "b")
+    term.wait_for("First answer.")
+    term.wait_for("❯ draf")
+    term.write_fifo(term.workdir / "fifo", "done\n")
+    term.wait_for("Second answer.")
+    term.wait_for("❯ draf")
+
+
+def test_background_wait_and_pause() -> None:
+    term = harness.Terminal(
+        """
+        tool bash {"command":"cat gate","background":true}
+        end-turn
+        tool task_wait {"id":"t1"}
+        end-turn
+        text Resumed.
+        end-turn
+        """
+    )
+    os.mkfifo(term.workdir / "gate")
+    term.wait_for("❯")
+    term.type("start")
+    term.send("Enter")
+    term.wait_for("[task_wait]")
+    term.wait_for("ctrl-b background")
+    term.send("Escape")
+    term.wait_for("pausing...")
+    term.send("C-b")
+    term.wait_for("❯ paused — enter to continue")
+    term.write_fifo(term.workdir / "gate", "completion\n")
+    term.type("/tasks")
+    term.send("Enter")
+    term.wait_for("exit 0")
+    term.wait_for("❯ paused — enter to continue")
+    harness.expect("Resumed." not in term.screen(), term.screen())
+    term.send("Enter")
+    term.wait_for("Resumed.")
+    harness.expect("completion" in term.screen(), term.screen())
+
+
 harness.main(globals())

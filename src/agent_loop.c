@@ -17,6 +17,7 @@
 #include "transcript.h"
 #include "turn.h"
 #include "xalloc.h"
+#include "system/clock.h"
 #include "system/keepawake.h"
 #include "tools/task_registry.h"
 
@@ -208,6 +209,7 @@ static void loop_add_usage(const struct agent_loop_params *params,
 
 static void loop_flush(const struct agent_loop_params *params)
 {
+    compact_collect(params->session, params->provider);
     agent_flush_logs(params->tlog, params->slog, params->session->items, params->session->n_items);
 }
 
@@ -401,6 +403,26 @@ static void loop_run_active(const struct agent_loop_params *params,
             loop_add_usage(params, &loop_turn, paused_empty);
             loop_flush(params);
             agent_stream_destroy(&loop_turn);
+            if (params->join_subagents && task_subagents_pending()) {
+                if (pause_pending) {
+                    result->outcome = AGENT_LOOP_PAUSED;
+                    return;
+                }
+                if (params->max_turns > 0 && result->turns >= params->max_turns)
+                    return;
+                for (;;) {
+                    sig = loop_checkpoint(hooks);
+                    if (sig != AGENT_SIGNAL_NONE) {
+                        result->outcome =
+                            sig == AGENT_SIGNAL_ABORT ? AGENT_LOOP_INTERRUPTED : AGENT_LOOP_PAUSED;
+                        return;
+                    }
+                    if (task_notes_ready())
+                        break;
+                    sleep_ms(20);
+                }
+                continue;
+            }
             result->outcome = paused_empty ? AGENT_LOOP_PAUSED : AGENT_LOOP_COMPLETE;
             return;
         }
@@ -456,9 +478,14 @@ static void loop_run_active(const struct agent_loop_params *params,
          * appended; past the last allowed turn, the run that continues compacts before its first
          * request. */
         int turns_left = params->max_turns <= 0 || turn_n + 1 < params->max_turns;
-        if (turns_left && hooks->compact && compact_due(session, params->provider, NULL) &&
-            loop_compact(params, result, COMPACT_THRESHOLD) == LOOP_COMPACT_STOPPED)
-            return;
+        if (turns_left && hooks->compact) {
+            if (compact_due(session, params->provider, NULL)) {
+                if (loop_compact(params, result, COMPACT_THRESHOLD) == LOOP_COMPACT_STOPPED)
+                    return;
+            } else if (!params->subagent_worker) {
+                compact_prepare(session, params->provider, params->slog);
+            }
+        }
     }
 }
 
@@ -466,6 +493,15 @@ void agent_loop_run(const struct agent_loop_params *params, struct agent_loop_re
 {
     keepawake_acquire();
     loop_run_active(params, result);
+    /* Only the REPL may use a summary after the last reply. A pause or error must leave
+     * no speculative request running while the user decides whether to resume. */
+    if (result->outcome == AGENT_LOOP_COMPLETE && !params->join_subagents &&
+        !params->subagent_worker && params->hooks.compact) {
+        compact_prepare(params->session, params->provider, params->slog);
+    } else if (params->session->pending_summary) {
+        compact_cancel(params->session, params->provider);
+        loop_flush(params);
+    }
     keepawake_release();
 }
 

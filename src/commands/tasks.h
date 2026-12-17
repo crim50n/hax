@@ -4,12 +4,13 @@
 
 struct completion;
 
-/* /tasks: list the background tasks, or stop them for "kill <id>..." or "kill all". */
+/* /tasks: list, stop or steer background work. */
 void tasks_command(const char *argument);
 
-/* Add the values of the /tasks argument word after `preceding`, the trimmed earlier words, for
- * Tab completion: "kill" first, then "all" while no task is named, and the running tasks not
- * named yet. */
+/* Pick a task to inspect, stop or steer. Returns an owned editor seed for steering. */
+char *tasks_open(void);
+
+/* Complete the next argument after the trimmed earlier words. */
 void tasks_choices(const char *preceding, struct completion *choices);
 
 #endif /* HAX_COMMANDS_TASKS_H */

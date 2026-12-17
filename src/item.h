@@ -51,6 +51,8 @@ struct item {
     enum item_kind kind;
     /* USER_MESSAGE / ASSISTANT_MESSAGE: */
     char *text;
+    /* COMPACT_SEED: byte offset of the optional transcript in text, or zero without one. */
+    size_t summary_bytes;
     /* TOOL_CALL / TOOL_RESULT: */
     char *call_id;
     /* TOOL_CALL: */
@@ -100,6 +102,7 @@ size_t items_image_count(const struct item *items, size_t n_items);
  * An item counts its message text, tool name, arguments, output, and readable reasoning; opaque
  * reasoning state does not tokenize like text and is left out. `text` may be NULL. */
 #define ITEM_IMAGE_TOKEN_ESTIMATE 2000L
+#define TOKEN_ESTIMATE_BYTES      4
 long bytes_token_estimate(size_t bytes);
 long text_token_estimate(const char *text);
 long items_token_estimate(const struct item *items, size_t n_items);

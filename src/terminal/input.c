@@ -1266,6 +1266,7 @@ void input_set_preseed(struct input *in, const char *text)
 {
     free(in->preseed);
     in->preseed = (text && *text) ? xstrdup(text) : NULL;
+    in->preseed_cursor = in->preseed ? strlen(text) : 0;
 }
 
 void input_history_open_tty(struct input *in, const char *path, int persist)
@@ -1280,7 +1281,7 @@ void input_history_open_tty(struct input *in, const char *path, int persist)
 }
 
 /* Wait for the next key, painting a pending hint once typing pauses. */
-static int read_key(struct input *in, unsigned char *key)
+static int read_key(struct input *in, unsigned char *key, int (*wake)(void))
 {
     if (in->hint_state == INPUT_HINT_PENDING) {
         int ready = read_byte_timeout(key, HINT_DELAY_MS);
@@ -1290,12 +1291,19 @@ static int read_key(struct input *in, unsigned char *key)
         refresh_terminal_size(in);
         paint(in);
     }
-    return read_byte_blocking(key);
+    if (!wake)
+        return read_byte_blocking(key);
+    while (!wake()) {
+        int ready = read_byte_timeout(key, 100);
+        if (ready)
+            return ready;
+    }
+    return 0;
 }
 
 /* ---------------- public API ---------------- */
 
-char *input_readline(struct input *in, const char *prompt)
+char *input_readline(struct input *in, const char *prompt, int (*wake)(void))
 {
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         /* Prevent a stale seed from reaching a later interactive read. */
@@ -1318,6 +1326,7 @@ char *input_readline(struct input *in, const char *prompt)
     in->buf[0] = '\0';
     if (in->preseed) {
         input_core_set_buffer(in, in->preseed);
+        in->cursor = in->preseed_cursor;
         free(in->preseed);
         in->preseed = NULL;
     }
@@ -1341,7 +1350,12 @@ char *input_readline(struct input *in, const char *prompt)
 
     while (!submit && !eof) {
         unsigned char c;
-        int r = read_key(in, &c);
+        int r = read_key(in, &c, wake);
+        if (!r && wake) {
+            erase_edit_area(in);
+            disable_raw_mode(in);
+            return xstrdup("");
+        }
         if (r <= 0) {
             eof = 1;
             break;

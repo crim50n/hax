@@ -174,7 +174,7 @@ static const char SHELL_DESCRIPTION[] = SHELL_DESCRIPTION_COMMON
     "killed — it detaches into a background task and you will be notified when it finishes.\n"
     "- Prefer synchronous calls when you need the result before doing anything else, including "
     "builds and tests. Use `background` for work you can overlap with other work or persistent "
-    "processes such as servers and watchers: the call returns after a brief initial-output window "
+    "processes such as servers and watchers: by default the call returns immediately "
     "and the command continues as a task. If you would immediately wait for it, leaving "
     "`background` unset is simpler. No trailing `&`: the task tracks the shell, and processes "
     "orphaned by an exited shell are killed.";
@@ -189,10 +189,11 @@ static const struct tool_param SHELL_PARAMS[] = {
                     "clamps to a configured maximum."},
     {.name = "background",
      .type = "boolean",
-     .description = "Run as a background task; usually leave unset if you would wait immediately. "
-                    "Returns after a brief initial-output window while the command keeps running; "
-                    "`timeout_seconds` is ignored. A command that finishes within the window "
-                    "returns synchronously and creates no task."},
+     .description =
+         "Run as a background task; usually leave unset if you would wait immediately. "
+         "Returns immediately by default while the command keeps running; "
+         "`timeout_seconds` is ignored. A command that finishes during a configured delay "
+         "returns synchronously and creates no task."},
     {.name = "name",
      .type = "string",
      .description = "Optional short task name used instead of the automatic id if the command "

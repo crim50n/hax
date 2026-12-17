@@ -22,6 +22,10 @@
 #include "providers/registry.h"
 #include "system/locale.h"
 #include "terminal/theme.h"
+#ifndef _WIN32
+#include "tools/shell_process.h"
+#endif
+#include "tools/subagent.h"
 #include "transport/ca.h"
 
 static const struct provider_def *find_provider_def(const char *name)
@@ -204,11 +208,14 @@ int main(int argc, char **argv)
         if (status >= 0)
             return status;
     }
+#else
+    subagent_set_program(argv[0]);
 #endif
     if (initialize_config() < 0)
         return 1;
 
     int result = 1;
+    const char *worker_error = NULL;
     char *prompt = NULL;
     char *resume_path = NULL;
     struct provider *provider = NULL;
@@ -228,8 +235,13 @@ int main(int argc, char **argv)
     /* A usage report spawns nothing, so the recursion cap does not apply. */
     if (!options.usage && cli_check_subagent_depth() != 0)
         goto cleanup_config;
-    if (cli_read_prompt(&options, argc, argv, STDIN_FILENO, isatty(STDIN_FILENO),
-                        CLI_INPUT_GRACE_MS, &prompt) != 0)
+    if (options.agent_options.worker) {
+        prompt = subagent_read_prompt(NULL);
+        if (!prompt)
+            goto cleanup_config;
+        worker_error = "cannot resume subagent session";
+    } else if (cli_read_prompt(&options, argc, argv, STDIN_FILENO, isatty(STDIN_FILENO),
+                               CLI_INPUT_GRACE_MS, &prompt) != 0)
         goto cleanup_config;
 
     enum cli_session_result session_result = cli_resolve_session(&options, &resume_path);
@@ -257,7 +269,11 @@ int main(int argc, char **argv)
         goto cleanup_curl;
     }
 
+    if (worker_error)
+        worker_error = "cannot apply subagent configuration";
     if (apply_run_selection(&options) != 0)
+        goto cleanup_curl;
+    if (options.agent_options.worker && subagent_configure_worker() < 0)
         goto cleanup_curl;
 
     /* A restored or newly applied preset may change the theme. */
@@ -271,9 +287,13 @@ int main(int argc, char **argv)
         fputc('\n', stderr);
         fflush(stderr);
     }
-    if (!provider && options.one_shot)
+    if (!provider && options.one_shot) {
+        if (worker_error)
+            worker_error = "subagent provider unavailable";
         goto cleanup_provider;
+    }
 
+    worker_error = NULL;
     result = options.one_shot ? oneshot_run(provider, prompt, &options.agent_options)
                               : agent_run(&provider, &options.agent_options);
 
@@ -288,6 +308,8 @@ cleanup_curl:
     catalog_shutdown();
     curl_global_cleanup();
 cleanup_config:
+    if (worker_error)
+        subagent_startup_error(worker_error);
     config_free();
     free(prompt);
     free(resume_path);

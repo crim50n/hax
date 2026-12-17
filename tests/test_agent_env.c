@@ -992,7 +992,7 @@ static void test_subagents_follow_task_guidance(void)
         EXPECT(contains(suffix, "# Subagents"));
         EXPECT(contains(suffix, "only when the user asks"));
         EXPECT(contains(suffix, "task_wait"));
-        EXPECT(contains(suffix, "`--preset <name>`"));
+        EXPECT(contains(suffix, "`sessionID`"));
         EXPECT(!contains(suffix, "Presets:"));
         const char *background_tasks = strstr(suffix, "# Background tasks");
         const char *subagents = strstr(suffix, "# Subagents");

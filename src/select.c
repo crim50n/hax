@@ -12,6 +12,7 @@
 #include "buf.h"
 #include "busy.h"
 #include "catalog.h"
+#include "compact.h"
 #include "config.h"
 #include "diag.h"
 #include "effort.h"
@@ -1446,6 +1447,9 @@ static void note_readonly_setting(struct agent_state *state, const struct config
 static void commit_setting(struct agent_state *state, const struct config_setting *setting,
                            const char *value)
 {
+    compact_cancel(state->session, state->provider);
+    agent_flush_logs(state->transcript, state->session_log, state->session->items,
+                     state->session->n_items);
     config_set_override(setting->key, value);
     state->ops->display_refresh(state);
     state->session->compact_failures = 0;

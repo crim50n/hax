@@ -65,7 +65,7 @@ static void adopt_sleeping_task(const char *name, const char *command)
 
 static void test_choices_follow_kill_grammar(void)
 {
-    expect_choices("", (const char *const[]){"kill", NULL});
+    expect_choices("", (const char *const[]){"kill", "open", "send", NULL});
     expect_choices("kill", (const char *const[]){"all", NULL});
     expect_choices("kill all", (const char *const[]){NULL});
     expect_choices("all", (const char *const[]){NULL});
@@ -154,8 +154,8 @@ static void test_command_kills_named_or_all_tasks(void)
 static void test_command_rejects_other_arguments(void)
 {
     expect_output_has("kill", "usage: /tasks kill <id>... | kill all");
-    expect_output_has("killall", "usage: /tasks [kill <id>... | kill all]");
-    expect_output_has("stop t1", "usage: /tasks [kill <id>... | kill all]");
+    expect_output_has("killall", "usage: /tasks [kill <id>... | kill all | open | send");
+    expect_output_has("stop t1", "usage: /tasks [kill <id>... | kill all | open | send");
 }
 
 int main(void)

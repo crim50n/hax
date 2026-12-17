@@ -45,7 +45,7 @@ static const struct config_setting REGISTRY[] = {
     {.key = "no_skills", .env_var = "HAX_NO_SKILLS", .choices = CONFIG_CHOICES_BOOL,
      .description = "Skip the skills listing in the system prompt"},
     {.key = "no_subagents", .env_var = "HAX_NO_SUBAGENTS", .choices = CONFIG_CHOICES_BOOL,
-     .description = "Skip the subagents section in the system prompt"},
+     .description = "Disable the subagent tool and delegation guidance"},
     {.key = "no_tasks", .env_var = "HAX_NO_TASKS", .choices = CONFIG_CHOICES_BOOL,
      .description = "Disable background tasks: command timeouts kill instead of detaching, and the "
                     "task tools are not offered"},
@@ -96,6 +96,12 @@ static const struct config_setting REGISTRY[] = {
      .description = "Auto-compact when context usage reaches this percent of the window, or "
                     "sooner to keep room for the summary",
      .kind = CONFIG_KIND_INT, .min = 1, .max = 100, .editable = 1},
+    {.key = "compact.keep_tokens", .env_var = "HAX_COMPACT_KEEP_TOKENS", .default_value = "15000",
+     .description = "Recent tokens to keep alongside a summary; 0 omits the excerpt",
+     .kind = CONFIG_KIND_INT, .editable = 1},
+    {.key = "compact.background", .env_var = "HAX_COMPACT_BACKGROUND", .default_value = "1",
+     .description = "Prepare an automatic summary while the conversation continues",
+     .choices = CONFIG_CHOICES_BOOL, .editable = 1},
     {.key = "max_turns", .env_var = "HAX_MAX_TURNS", .default_value = "0",
      .description = "Model round-trips per user turn before interactive pauses for confirmation "
                     "and one-shot aborts; 0 is unlimited",
@@ -152,7 +158,7 @@ static const struct config_setting REGISTRY[] = {
      .kind = CONFIG_KIND_DURATION, .max = 300000, .editable = 1},
 #endif
     {.key = SHELL_TOOL_NAME ".background_yield", .env_var = SHELL_ENV_PREFIX "BACKGROUND_YIELD",
-     .default_value = "5s",
+     .default_value = "0",
      .description = "Initial output window before an explicitly backgrounded command "
                     "detaches into a task",
      .kind = CONFIG_KIND_DURATION, .editable = 1},
@@ -269,6 +275,8 @@ static const struct config_setting REGISTRY[] = {
      .kind = CONFIG_KIND_INT, .min = 1, .max = 65535},
     {.key = "providers.mock.script", .env_var = "HAX_MOCK_SCRIPT",
      .description = "Path to a mock-provider script (mock provider only)"},
+    {.key = "providers.mock.subagent_script", .env_var = "HAX_MOCK_SUBAGENT_SCRIPT",
+     .description = "Separate mock script for delegated work"},
 };
 // clang-format on
 

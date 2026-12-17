@@ -142,7 +142,8 @@ static void release_child(struct child *child)
 
 /* Start suspended: a command must not be able to launch a descendant before the
  * kill-on-close job owns it. Only standard handles reach the child. */
-static int start_capture(struct child *child, const char *exe, char *line, char *env, HANDLE input)
+static int start_capture(struct child *child, const char *exe, char *line, char *env, HANDLE input,
+                         int merge_stderr)
 {
     SECURITY_ATTRIBUTES security = {.nLength = sizeof(security), .bInheritHandle = TRUE};
     HANDLE reader = NULL, writer = NULL;
@@ -167,7 +168,7 @@ static int start_capture(struct child *child, const char *exe, char *line, char 
     start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     start.StartupInfo.hStdInput = input ? input : null_file;
     start.StartupInfo.hStdOutput = writer;
-    start.StartupInfo.hStdError = env ? writer : null_file;
+    start.StartupInfo.hStdError = merge_stderr ? writer : null_file;
     SIZE_T size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     start.lpAttributeList = xmalloc(size);
@@ -175,11 +176,12 @@ static int start_capture(struct child *child, const char *exe, char *line, char 
         free(start.lpAttributeList);
         goto out;
     }
-    HANDLE handles[] = {writer, start.StartupInfo.hStdInput};
+    HANDLE handles[] = {writer, null_file, input};
+    size_t handle_bytes = input ? sizeof(handles) : 2 * sizeof(HANDLE);
     PROCESS_INFORMATION info;
     int started =
         UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                  handles, sizeof(handles), NULL, NULL) &&
+                                  handles, handle_bytes, NULL, NULL) &&
         CreateProcessA(exe, line, NULL, NULL, TRUE,
                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, env,
                        NULL, &start.StartupInfo, &info);
@@ -211,30 +213,61 @@ out:
     return fd;
 }
 
-char *shell_start(const char *command, pid_t *pid, int *output_fd)
+static char *start_managed(const char *exe, char *line, HANDLE input, int merge_stderr, pid_t *pid,
+                           int *output_fd)
 {
     size_t slot = 1;
     while (slot < sizeof(children) / sizeof(*children) && children[slot].process)
         slot++;
     if (slot == sizeof(children) / sizeof(*children))
         return xstrdup("Too many running commands");
-    char *shell = shell_resolve();
     char *env = environment_block();
-    HANDLE input = NULL;
-    char *line = powershell_line(shell, command, &input);
-    int fd = line ? start_capture(&children[slot], shell, line, env, input) : -1;
+    int fd = start_capture(&children[slot], exe, line, env, input, merge_stderr);
     DWORD code = GetLastError();
-    if (input)
-        CloseHandle(input);
-    char *error = fd < 0 ? xasprintf("Cannot start %s (Windows error %lu)", shell, code) : NULL;
     free(env);
-    free(line);
-    free(shell);
     if (fd < 0)
-        return error;
+        return xasprintf("Cannot start %s (Windows error %lu)", exe, code);
     *pid = (pid_t)slot;
     *output_fd = fd;
     return NULL;
+}
+
+char *shell_start(const char *command, pid_t *pid, int *output_fd)
+{
+    char *shell = shell_resolve();
+    HANDLE input = NULL;
+    char *line = powershell_line(shell, command, &input);
+    char *error = line ? start_managed(shell, line, input, 1, pid, output_fd)
+                       : xasprintf("Cannot start %s (Windows error %lu)", shell, GetLastError());
+    if (input)
+        CloseHandle(input);
+    free(line);
+    free(shell);
+    return error;
+}
+
+char *subagent_start(int input_fd, const char *preset, const char *resume, pid_t *pid,
+                     int *output_fd)
+{
+    char exe[32768];
+    DWORD len = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (!len || len >= sizeof(exe))
+        return xstrdup("cannot resolve hax executable");
+    HANDLE input;
+    if (!DuplicateHandle(GetCurrentProcess(), (HANDLE)_get_osfhandle(input_fd), GetCurrentProcess(),
+                         &input, GENERIC_READ, TRUE, 0))
+        return xstrdup("cannot prepare subagent input");
+    char *line = xasprintf("\"%s\" --subagent-worker %s %s", exe, preset ? preset : "",
+                           resume ? resume : "");
+    char *error = start_managed(exe, line, input, 0, pid, output_fd);
+    free(line);
+    CloseHandle(input);
+    return error;
+}
+
+void subagent_stop(pid_t pid)
+{
+    shell_stop_tree(pid, SHELL_FORCE);
 }
 
 long shell_stop_grace_ms(void)
@@ -290,7 +323,7 @@ char *spawn_capture_stdout(const char *const *argv, size_t max_bytes, int timeou
         buf_append_str(&line, "\"");
     }
     struct child child = {0};
-    int fd = start_capture(&child, exe, line.data, NULL, NULL);
+    int fd = start_capture(&child, exe, line.data, NULL, NULL, 0);
     free(exe);
     buf_free(&line);
     if (fd < 0)

@@ -15,10 +15,13 @@
 #include "config.h"
 #include "tool.h"
 #include "xalloc.h"
+#include "render/ctrl_strip.h"
 #include "system/bg_job.h"
 #include "system/clock.h"
 #include "system/fd.h"
+#include "system/tempfiles.h"
 #include "system/wait.h" // IWYU pragma: keep
+#include "terminal/inbox.h"
 #include "terminal/interrupt.h"
 #include "text/display_safe.h"
 #include "text/fmt.h"
@@ -27,11 +30,14 @@
 #include "tools/output_cap.h"
 #include "tools/shell_output.h"
 #include "tools/shell_process.h"
+#include "tools/subagent.h"
 
 #define TASK_POLL_INTERVAL_MS   20
 #define TASK_COMMAND_HEAD_CELLS 60
 /* Margin past the SIGTERM grace for SIGKILL delivery and the exit to be observed. */
 #define TASK_KILL_MARGIN_MS 3000
+/* A worker normally exits immediately after signalling its nested shell groups. */
+#define WORKER_STOP_MS 200
 
 #define TASK_NAME_MAX 32
 
@@ -39,6 +45,9 @@ struct task {
     struct task *next;
     char id[TASK_NAME_MAX + 1];
     char *command;
+    struct subagent *child;
+    char *answer;
+    int stopped;
     pid_t pid;
     int pipe_fd;  /* -1 once the drainer is joined */
     int spool_fd; /* -1 when the spool could not be created */
@@ -72,6 +81,8 @@ struct task {
 
 static struct task *tasks;
 static int next_task_number = 1;
+/* A follow-up can reclaim a completed id before the next request delivers its answer. */
+static struct buf deferred_notes;
 
 struct task_shared_snapshot {
     size_t total_bytes;
@@ -157,13 +168,54 @@ static void task_drain(struct bg_job *job, void *arg)
     pthread_mutex_unlock(&t->lock);
 }
 
+static int start_drainer(struct task *t)
+{
+#ifndef _WIN32
+    fcntl(t->pipe_fd, F_SETFD, FD_CLOEXEC);
+#endif
+    struct task **boxed = xmalloc(sizeof(*boxed));
+    *boxed = t;
+    t->drainer = bg_job_spawn(task_drain, boxed);
+    if (t->drainer)
+        return 0;
+    free(boxed);
+    return -1;
+}
+
+/* The old process has been reaped and the drainer joined. Reuse its slot for a follow-up
+ * that missed the last steering checkpoint, without exposing an intermediate idle state. */
+static int restart_worker(struct task *t)
+{
+    if (ftruncate(t->spool_fd, 0) < 0 || lseek(t->spool_fd, 0, SEEK_SET) < 0) {
+        t->answer = xstrdup("cannot reset subagent output");
+        return -1;
+    }
+    t->answer = subagent_launch(t->child, &t->pid, &t->pipe_fd);
+    if (t->answer)
+        return -1;
+    t->eof = t->exit_seen = 0;
+    t->total_bytes = t->spooled_bytes = 0;
+    t->eof_ms = 0;
+    if (start_drainer(t) == 0)
+        return 0;
+    shell_stop_tree(t->pid, SHELL_FORCE);
+    t->wait_status = shell_reap(t->pid);
+    close(t->pipe_fd);
+    t->pipe_fd = -1;
+    t->exit_seen = t->eof = 1;
+    t->answer = xstrdup("cannot capture subagent output");
+    return -1;
+}
+
 /* Advance main-thread state: observe a shell exit, escalate an expired SIGTERM, and finish the
  * task. The task is done only when the exited shell's pipe also hit EOF, so group members that
  * outlive the shell (a slow TERM handler's children, orphans of a raced adoption) stay watched
  * and killable. Never signals after the reap — the pid may be recycled; deferring the reap
  * until EOF is what keeps the group signalable that long. */
-static void task_poll(struct task *t)
+static void task_poll(struct task *t, int allow_restart)
 {
+    if (t->done)
+        return;
     int64_t now = monotonic_ms();
     struct task_shared_snapshot snap;
     task_snapshot(t, &snap);
@@ -171,9 +223,11 @@ static void task_poll(struct task *t)
     if (!t->exit_seen) {
         if (shell_process_exit_seen(t->pid, &t->exit_seen) < 0 && errno == ECHILD)
             t->exit_seen = 1;
+        if (t->child && t->exit_seen)
+            t->kill_deadline_ms = 0;
         /* Orphans holding the pipe past the shell's exit are killed, matching the launch
          * path's policy; an armed TERM grace defers to the escalation instead. */
-        if (t->exit_seen && !snap.eof && !t->kill_deadline_ms) {
+        if (t->exit_seen && !snap.eof && !t->kill_deadline_ms && !t->child) {
             shell_stop_tree(t->pid, SHELL_FORCE);
             t->orphans_killed = 1;
         }
@@ -196,6 +250,13 @@ static void task_poll(struct task *t)
         /* Stop any descendants that closed their output before releasing the process tree. */
         shell_stop_tree(t->pid, SHELL_FORCE);
         t->wait_status = shell_reap(t->pid);
+        if (t->child) {
+            int restart;
+            t->answer = subagent_finish(t->child, t->spool_fd, snap.spooled_bytes, &restart);
+            if (restart && allow_restart && !t->stopped && WIFEXITED(t->wait_status) &&
+                WEXITSTATUS(t->wait_status) == 0 && restart_worker(t) == 0)
+                return;
+        }
         t->done = 1;
         /* The reap may run long after the exit (the next prompt, minutes later); the
          * drainer's EOF stamp is the closest observation of the real finish. */
@@ -208,7 +269,7 @@ static void task_poll_all(void)
 {
     for (struct task *t = tasks; t; t = t->next)
         if (!t->collected)
-            task_poll(t);
+            task_poll(t, 1);
 }
 
 static void task_free(struct task *t)
@@ -222,6 +283,8 @@ static void task_free(struct task *t)
     if (t->spool_fd >= 0)
         close(t->spool_fd);
     pthread_mutex_destroy(&t->lock);
+    subagent_free(t->child);
+    free(t->answer);
     free(t->command);
     free(t->spool_path);
     free(t);
@@ -323,7 +386,6 @@ const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *
 
     /* Task descriptors outlive this tool call, so later commands must not inherit them. */
 #ifndef _WIN32
-    fcntl(pipe_fd, F_SETFD, FD_CLOEXEC);
     if (spool_fd >= 0)
         fcntl(spool_fd, F_SETFD, FD_CLOEXEC);
 #endif
@@ -332,13 +394,9 @@ const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *
         close(pipe_fd);
         t->pipe_fd = -1;
     } else {
-        struct task **boxed = xmalloc(sizeof(*boxed));
-        *boxed = t;
-        t->drainer = bg_job_spawn(task_drain, boxed);
-        if (!t->drainer) {
+        if (start_drainer(t) < 0) {
             /* The spool fd and path stay with the caller, which reattaches them so the
              * captured output survives the fallback to the kill path. */
-            free(boxed);
             pthread_mutex_destroy(&t->lock);
             free(t->command);
             free(t);
@@ -352,6 +410,64 @@ const char *task_adopt(pid_t pid, int pipe_fd, const char *command, const char *
         link = &(*link)->next;
     *link = t;
     return t->id;
+}
+
+struct subagent *task_subagent(const char *id, int *running)
+{
+    struct task *t = task_find(id);
+    if (!t || !t->child || t->stopped)
+        return NULL;
+    *running = !t->done;
+    return t->child;
+}
+
+int task_subagents_pending(void)
+{
+    for (struct task *t = tasks; t; t = t->next)
+        if (t->child && !t->notified)
+            return 1;
+    return 0;
+}
+
+static void append_status_note(struct buf *out, struct task *t);
+
+char *task_start_subagent(struct subagent *child, const char *label, const char **id)
+{
+    struct task *previous = *id ? task_find(*id) : NULL;
+    char *path = NULL;
+    int spool = tempfile_create("subagent-", ".json", &path);
+    if (spool < 0)
+        return xstrdup("cannot create subagent output file");
+#ifndef _WIN32
+    fcntl(spool, F_SETFD, FD_CLOEXEC);
+#endif
+    pid_t pid;
+    int fd;
+    char *error = subagent_launch(child, &pid, &fd);
+    if (error)
+        goto out;
+    if (previous && !previous->notified) {
+        if (deferred_notes.len)
+            buf_append_str(&deferred_notes, "\n");
+        append_status_note(&deferred_notes, previous);
+    }
+    const char *name = task_adopt(pid, fd, label, *id, monotonic_ms(), spool, path, 0, 0, 0);
+    if (!name) {
+        shell_stop_tree(pid, SHELL_FORCE);
+        shell_reap(pid);
+        close(fd);
+        error = xstrdup("cannot track subagent");
+        goto out;
+    }
+    if (previous)
+        previous->child = NULL;
+    task_find(name)->child = child;
+    *id = name;
+    return NULL;
+out:
+    close(spool);
+    free(path);
+    return error;
 }
 
 static void append_status_phrase(struct buf *out, struct task *t)
@@ -450,6 +566,19 @@ static void append_capped_range(struct task *t, size_t from, size_t to, struct b
  * the sync shell convention. Returns nonzero when either buffer was filled. */
 static int collect_new_output(struct task *t, struct buf *body, struct buf *marker)
 {
+    if (t->child) {
+        if (!t->answer)
+            return 0;
+        size_t len = strlen(t->answer);
+        size_t cap = output_cap_bytes();
+        shell_output_append_sanitized(body, t->answer, len < cap ? len : cap);
+        if (len > cap)
+            buf_append_str(marker, "\n[subagent answer truncated]");
+        free(t->answer);
+        t->answer = NULL;
+        t->delivered_bytes = t->total_bytes;
+        return 1;
+    }
     struct task_shared_snapshot snap;
     task_snapshot(t, &snap);
     size_t from = t->delivered_bytes;
@@ -496,37 +625,47 @@ static int collect_new_output(struct task *t, struct buf *body, struct buf *mark
     return 1;
 }
 
-/* One announce-only line: "[task t2 finished (exit 0) after 3m; 2.1K output pending]". A
- * finished task with nothing left to deliver is collected by the note itself, which says so
- * in the same words at every occurrence so the model learns one signal that no wait is owed. */
 static void append_status_note(struct buf *out, struct task *t)
 {
-    struct task_shared_snapshot snap;
-    task_snapshot(t, &snap);
-    size_t pending = snap.total_bytes - t->delivered_bytes;
-
-    buf_append_str(out, "[task ");
+    buf_append_str(out, t->child ? "[subagent sessionID=" : "[task ");
     buf_append_str(out, t->id);
     buf_append_str(out, " ");
     append_status_phrase(out, t);
-    char clause[64];
-    if (snap.total_bytes == 0) {
-        snprintf(clause, sizeof(clause), "; no output; nothing to collect]");
-    } else if (pending == 0) {
-        snprintf(clause, sizeof(clause), "; no new output; nothing to collect]");
+    struct buf body, marker;
+    buf_init(&body);
+    buf_init(&marker);
+    if (collect_new_output(t, &body, &marker)) {
+        buf_append_str(out, "]\n");
+        if (body.len)
+            buf_append(out, body.data, body.len);
+        if (marker.len)
+            buf_append(out, marker.data, marker.len);
     } else {
-        char size[16];
-        shell_format_byte_size(size, sizeof(size), pending);
-        snprintf(clause, sizeof(clause), "; %s%s output pending]", size,
-                 snap.binary ? " binary" : "");
+        buf_append_str(out, t->total_bytes ? "; no new output]" : "; no output]");
     }
-    buf_append_str(out, clause);
+    buf_free(&marker);
+    buf_free(&body);
+    t->notified = 1;
+    task_release(t);
+}
 
-    if (t->done) {
-        t->notified = 1;
-        if (pending == 0)
-            task_release(t);
-    }
+char *task_preview(const char *id)
+{
+    struct task *t = task_find(id);
+    if (!t || t->child || t->collected)
+        return NULL;
+    struct task_shared_snapshot snap;
+    task_snapshot(t, &snap);
+    if (snap.binary)
+        return xstrdup("[binary output suppressed]");
+    if (!snap.spooled_bytes)
+        return xstrdup("[no output yet]");
+    struct buf body;
+    buf_init(&body);
+    append_capped_range(t, 0, snap.spooled_bytes, &body);
+    char *text = ctrl_strip_dup(body.data ? body.data : "");
+    buf_free(&body);
+    return text;
 }
 
 char *task_report_output(const char *id, char **marker_out)
@@ -535,7 +674,7 @@ char *task_report_output(const char *id, char **marker_out)
     struct task *t = task_find(id);
     if (!t)
         return NULL;
-    task_poll(t);
+    task_poll(t, 1);
     struct buf body;
     buf_init(&body);
     struct buf marker;
@@ -590,6 +729,12 @@ static void sleep_poll_interval(void)
  * or SIGKILL outright when the grace is zero. */
 static void signal_task_stop(struct task *t, int64_t now)
 {
+    t->stopped = 1;
+    if (t->child) {
+        subagent_stop(t->pid);
+        t->kill_deadline_ms = deadline_after(now, WORKER_STOP_MS);
+        return;
+    }
     long grace_ms = shell_stop_grace_ms();
     if (grace_ms > 0) {
         shell_stop_tree(t->pid, SHELL_GRACEFUL);
@@ -605,7 +750,7 @@ static void stream_new_spool(struct task *t, const struct task_shared_snapshot *
                              tool_display_fn display, void *display_data, size_t *cursor,
                              int *displayed_body)
 {
-    if (!display || snap->binary || t->spool_fd < 0)
+    if (!display || t->child || snap->binary || t->spool_fd < 0)
         return;
     char chunk[8192];
     while (*cursor < snap->spooled_bytes) {
@@ -627,6 +772,7 @@ enum wait_stop {
     WAIT_OTHER_DONE,
     WAIT_TIMED_OUT,
     WAIT_INTERRUPTED,
+    WAIT_BACKGROUNDED,
 };
 
 char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
@@ -650,6 +796,7 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
     size_t display_cursor = t->delivered_bytes;
     int displayed_body = 0;
     enum wait_stop stop = WAIT_TARGET_DONE;
+    inbox_allow_background(1);
     for (;;) {
         /* Poll everything: foreign completions end the wait so their notes ride this same
          * round trip instead of aging until the timeout. */
@@ -688,8 +835,13 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
             stop = WAIT_INTERRUPTED;
             break;
         }
+        if (!kill_sent && inbox_take_background()) {
+            stop = WAIT_BACKGROUNDED;
+            break;
+        }
         sleep_poll_interval();
     }
+    inbox_allow_background(0);
 
     /* Bytes spooled between the loop's last snapshot and the stop still belong on screen. */
     struct task_shared_snapshot final_snap;
@@ -742,6 +894,8 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
                        kill_sent ? " — did not exit after forced stop" : " — wait timed out");
     else if (stop == WAIT_INTERRUPTED)
         buf_append_str(&footer, " — wait interrupted");
+    else if (stop == WAIT_BACKGROUNDED)
+        buf_append_str(&footer, " — user moved wait to background");
     else if (stop == WAIT_OTHER_DONE)
         buf_append_str(&footer, " — another task finished");
     buf_append_str(&footer, "]");
@@ -782,7 +936,7 @@ static size_t stop_targets(struct task **targets, size_t n_targets)
     while (signalled > 0 && monotonic_ms() < deadline) {
         size_t still_running = 0;
         for (size_t i = 0; i < n_targets; i++) {
-            task_poll(targets[i]);
+            task_poll(targets[i], 0);
             if (!targets[i]->done)
                 still_running++;
         }
@@ -803,11 +957,32 @@ size_t task_stop(const char *const *ids, size_t n_ids)
     return stopped;
 }
 
+int task_has_pending(void)
+{
+    if (deferred_notes.len)
+        return 1;
+    for (struct task *t = tasks; t; t = t->next)
+        if (!t->notified)
+            return 1;
+    return 0;
+}
+
+int task_notes_ready(void)
+{
+    if (deferred_notes.len)
+        return 1;
+    task_poll_all();
+    for (struct task *t = tasks; t; t = t->next)
+        if (t->done && !t->notified)
+            return 1;
+    return 0;
+}
+
 char *task_collect_notes(void)
 {
     task_poll_all();
-    struct buf out;
-    buf_init(&out);
+    struct buf out = deferred_notes;
+    buf_init(&deferred_notes);
     for (struct task *t = tasks; t; t = t->next) {
         if (t->notified || !t->done)
             continue;
@@ -817,7 +992,9 @@ char *task_collect_notes(void)
     }
     if (out.len == 0)
         return NULL;
-    return buf_steal(&out);
+    char *clean = ctrl_strip_dup(out.data);
+    buf_free(&out);
+    return clean;
 }
 
 size_t task_list(struct task_info **rows_out)
@@ -838,6 +1015,7 @@ size_t task_list(struct task_info **rows_out)
         rows[i].command = t->command;
         rows[i].spool_path = snap.spool_write_failed ? NULL : t->spool_path;
         rows[i].running = !t->done;
+        rows[i].subagent = t->child != NULL;
         rows[i].exit_code = t->done && WIFEXITED(t->wait_status) ? WEXITSTATUS(t->wait_status) : 0;
         rows[i].term_signal = t->done && WIFSIGNALED(t->wait_status) ? WTERMSIG(t->wait_status) : 0;
         rows[i].elapsed_ms = (t->done ? t->finished_ms : monotonic_ms()) - t->started_ms;
@@ -850,12 +1028,12 @@ size_t task_list(struct task_info **rows_out)
 
 char *task_exit_note(void)
 {
-    task_poll_all();
     struct buf out;
     buf_init(&out);
     for (struct task *t = tasks; t; t = t->next) {
         if (t->collected)
             continue;
+        task_poll(t, 0);
         if (out.len > 0)
             buf_append_str(&out, "\n");
         buf_append_str(&out, "[task ");
@@ -888,6 +1066,11 @@ char *task_exit_note(void)
 size_t task_running_count(void)
 {
     task_poll_all();
+    return task_outstanding_count();
+}
+
+size_t task_outstanding_count(void)
+{
     size_t count = 0;
     for (struct task *t = tasks; t; t = t->next)
         if (!t->done)
@@ -897,11 +1080,18 @@ size_t task_running_count(void)
 
 void task_registry_shutdown(void)
 {
+    buf_free(&deferred_notes);
     /* Kill every tree before stopping any drainer, so each pipe closes and its drainer ends at EOF
      * rather than at its next poll timeout. Nothing is reaped yet, so signaling stays safe. */
-    for (struct task *t = tasks; t; t = t->next)
-        if (!t->done)
+    int64_t deadline = deadline_after(monotonic_ms(), WORKER_STOP_MS);
+    for (struct task *t = tasks; t; t = t->next) {
+        if (t->done)
+            continue;
+        if (t->child)
+            subagent_stop(t->pid);
+        else
             shell_stop_tree(t->pid, SHELL_FORCE);
+    }
     while (tasks) {
         struct task *t = tasks;
         tasks = t->next;
@@ -913,6 +1103,11 @@ void task_registry_shutdown(void)
             t->drainer = NULL;
         }
         if (!t->done) {
+            while (t->child && !t->exit_seen && monotonic_ms() < deadline) {
+                if (shell_process_exit_seen(t->pid, &t->exit_seen) < 0 || t->exit_seen)
+                    break;
+                sleep_poll_interval();
+            }
             shell_stop_tree(t->pid, SHELL_FORCE);
             t->wait_status = shell_reap(t->pid);
             t->done = 1;

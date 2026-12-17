@@ -12,6 +12,7 @@
  * retry policy, EV_RETRY between attempts, and a terminal EV_ERROR or a finalized parser.
  * Adapters supply the request bytes and the protocol hooks; the loop stays protocol-agnostic. */
 struct stream_retry {
+    const struct retry_policy *policy; /* NULL resolves the foreground configuration */
     const char *endpoint;
     const char *body; /* resent unchanged on every attempt */
     size_t body_len;
@@ -24,6 +25,8 @@ struct stream_retry {
     sse_cb parser_feed; /* receives `ctx` as its user pointer */
     /* Emit the parser's terminal events after a completed 2xx stream. */
     void (*parser_finalize)(void *ctx);
+    /* A private sink may still need the terminal event for billing after a cancellation. */
+    int finalize_on_cancel;
     /* Release parser state; called between attempts and once on exit. */
     void (*parser_free)(void *ctx);
     /* Optional. Return non-zero once the stream reached a terminal state (a finish or an
@@ -42,7 +45,7 @@ struct stream_retry {
     char *(*error_message)(void *ctx, long http_status, const char *error_body);
 };
 
-/* Returns the last attempt's http_sse_post result. Emits nothing after cancellation. */
+/* Returns the last attempt's http_sse_post result. Cancellation is silent by default. */
 int stream_retry_run(const struct stream_retry *request, stream_cb callback, void *callback_user,
                      http_tick_cb tick, void *tick_user);
 

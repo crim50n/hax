@@ -16,17 +16,23 @@
  * All entry points below run on the agent loop thread. Tasks never outlive the process:
  * task_registry_shutdown kills every remaining process tree.
  *
- * Output is delivered per task, only through task_wait_stream (and the launch report), capped
- * like synchronous tool output with a per-task cursor tracking what the model has seen.
- * Completion is announced separately by one-line status notes. A task is collected once the
- * model holds its final status and all of its output, by a wait or by the note itself when
- * nothing is pending; collection frees the name and delists the task, but its status remains
- * answerable by id. The spool file stays on disk as the overflow escape hatch. */
+ * The launch report, waits and completion notes share an output cursor. Collection frees the
+ * name and delists the task, but its status remains answerable by id. The spool file stays on
+ * disk as the overflow escape hatch. */
 
 /* Reject a proposed task name with an allocated recoverable error, or return NULL when it is
  * usable: short identifier characters only, not the reserved t<digits> shape, and not held by a
  * live task. Meant to run before the command starts, so a bad name has no side effects. */
 char *task_name_error(const char *name);
+
+struct subagent;
+/* New workers get automatic ids. A follow-up reuses the recorded child's id. The registry
+ * takes ownership on success; a returned error belongs to the caller. */
+char *task_start_subagent(struct subagent *child, const char *label, const char **id);
+struct subagent *task_subagent(const char *id, int *running);
+int task_subagents_pending(void);
+/* Snapshot of a shell's output for the user. Does not advance the model's cursor. */
+char *task_preview(const char *id);
 
 /* Adopt a still-running command that was started at started_ms. `name` (validated by
  * task_name_error, or NULL) becomes the task id; unnamed tasks get "tN". spooled_bytes is what
@@ -59,8 +65,11 @@ char *task_wait_stream(const char *id, long timeout_ms, int kill_on_timeout,
  * tasks signalled (unknown or already-finished ids are skipped). */
 size_t task_stop(const char *const *ids, size_t n_ids);
 
-/* One announce-only note (a one-line status per newly finished task), or NULL when there are
- * none. */
+/* These checks never consume a report. */
+int task_has_pending(void);
+int task_notes_ready(void);
+
+/* Collect newly finished tasks, including undelivered output once. NULL if none. */
 char *task_collect_notes(void);
 
 /* One allocated line per uncollected task: the final status (noting undelivered output as
@@ -76,6 +85,7 @@ struct task_info {
     const char *command;
     const char *spool_path; /* NULL when the spool could not be written */
     int running;
+    int subagent;
     int exit_code;   /* valid when !running and the command exited */
     int term_signal; /* signal that ended it; 0 otherwise */
     int64_t elapsed_ms;
@@ -87,6 +97,8 @@ struct task_info {
 size_t task_list(struct task_info **rows_out);
 
 size_t task_running_count(void);
+/* Count unreaped tasks without advancing workers during teardown. */
+size_t task_outstanding_count(void);
 
 /* Kill every remaining process tree, join drainers, and free all state; automatic id
  * numbering restarts at t1. Idempotent. Called at process exit and whenever the conversation

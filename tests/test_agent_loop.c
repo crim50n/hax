@@ -1613,8 +1613,7 @@ static void test_loop_injects_finished_task_note(void)
             note_index = (int)i;
             EXPECT(strstr(session.items[i].text, "[task t") != NULL);
             EXPECT(strstr(session.items[i].text, "finished (exit 0)") != NULL);
-            /* Announce-only: the output body stays in the registry for a wait to collect. */
-            EXPECT(strstr(session.items[i].text, "bg-note-done") == NULL);
+            EXPECT(strstr(session.items[i].text, "bg-note-done") != NULL);
         }
     }
     /* The note precedes the response items in this turn's request context. */

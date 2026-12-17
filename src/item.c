@@ -46,8 +46,6 @@ size_t items_image_count(const struct item *items, size_t n_items)
     return total;
 }
 
-#define TOKEN_ESTIMATE_BYTES 4
-
 static size_t text_bytes(const char *text)
 {
     return text ? strlen(text) : 0;

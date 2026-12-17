@@ -15,6 +15,7 @@
 #include "xalloc.h"
 #include "system/clock.h"
 #include "system/fd.h"
+#include "terminal/inbox.h"
 #include "terminal/interrupt.h"
 #include "text/fmt.h"
 #include "tools/output_cap.h"
@@ -211,6 +212,7 @@ char *shell_run_command(const char *command, long timeout_ms, int background, co
     struct shell_output *output = shell_output_create(output_cap_bytes());
     char chunk[4096];
 
+    inbox_allow_background(tasks_enabled);
     for (;;) {
         int64_t now_ms = monotonic_ms();
 
@@ -243,8 +245,9 @@ char *shell_run_command(const char *command, long timeout_ms, int background, co
             if (grace_deadline == 0)
                 break;
         }
-        if (stop_reason == SHELL_STOP_NONE && transition_deadline > 0 &&
-            now_ms >= transition_deadline) {
+        int manual = stop_reason == SHELL_STOP_NONE && !shell_exited && inbox_take_background();
+        if (stop_reason == SHELL_STOP_NONE &&
+            (manual || (transition_deadline > 0 && now_ms >= transition_deadline))) {
             /* A held transition releases on the arrival of bytes an exiting shell wrote
              * moments before its exit becomes waitable; let the exit land so the
              * adopt-vs-orphan choice below reflects the shell's state, not that race. */
@@ -257,12 +260,20 @@ char *shell_run_command(const char *command, long timeout_ms, int background, co
                  * through it. Once it has exited, only orphans hold the pipe, and they must
                  * not outlive the call untracked. */
                 if (tasks_enabled && !shell_exited) {
-                    char *adopted =
-                        adopt_running_command(&process, command, name, output, binary, background,
-                                              started_ms, 0, display, display_data, displayed_body);
+                    char *adopted = adopt_running_command(&process, command, name, output, binary,
+                                                          background || manual, started_ms, 0,
+                                                          display, display_data, displayed_body);
                     if (adopted) {
+                        inbox_allow_background(0);
                         shell_output_destroy(output);
                         return adopted;
+                    }
+                    /* A failed shortcut must not turn a live command into a timeout. */
+                    if (manual) {
+                        static const char failed[] = "\n[unable to detach; still running]\n";
+                        if (display)
+                            display(failed, sizeof(failed) - 1, display_data);
+                        continue;
                     }
                 }
                 stop_reason = SHELL_STOP_TIMEOUT;
@@ -326,6 +337,7 @@ char *shell_run_command(const char *command, long timeout_ms, int background, co
             break;
         }
     }
+    inbox_allow_background(0);
     /* Background EOF leaves the tree unsignalled: give a fast exit a moment to be observed
      * and return a plain synchronous result; a survivor (a daemon that closed its output)
      * detaches as a task instead. */

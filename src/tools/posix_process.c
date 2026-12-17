@@ -6,9 +6,13 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #include "config.h"
 #include "xalloc.h"
+#include "system/fs.h"
 #include "system/spawn.h"
 #include "tools/shell.h"
 #include "tools/shell_env.h"
@@ -19,7 +23,8 @@
 #define SHELL_PGID_TABLE_SIZE 128
 
 /* Single-writer (the tool-dispatch thread); a fatal-signal handler may read concurrently, so
- * slots hold either zero or a pid whose process is still unreaped. */
+ * slots hold either zero or an unreaped pid. Negative entries are workers: SIGHUP runs
+ * their fatal cleanup hook, which also kills shell groups outside the worker's session. */
 static volatile pid_t shell_pgids[SHELL_PGID_TABLE_SIZE];
 
 static void shell_pgid_publish(pid_t pid)
@@ -35,7 +40,7 @@ static void shell_pgid_publish(pid_t pid)
 static void shell_pgid_retract(pid_t pid)
 {
     for (size_t i = 0; i < SHELL_PGID_TABLE_SIZE; i++) {
-        if (shell_pgids[i] == pid) {
+        if (shell_pgids[i] == pid || shell_pgids[i] == -pid) {
             shell_pgids[i] = 0;
             return;
         }
@@ -48,6 +53,10 @@ void shell_kill_all(void)
         pid_t pid = shell_pgids[i];
         if (pid > 0)
             kill(-pid, SIGKILL);
+        else if (pid < 0) {
+            kill(-pid, SIGHUP);
+            kill(-pid, SIGCONT);
+        }
     }
 }
 
@@ -59,29 +68,30 @@ void shell_stop_tree(pid_t pid, enum shell_stop_mode mode)
         kill(pid, signal_number);
 }
 
-/* This runs after fork in a multithreaded process; use only async-signal-safe calls. */
-static void exec_shell_child(const char *shell, const char *argv0, const char *command,
-                             char *const envp[])
-{
-    close(STDIN_FILENO);
-    (void)open("/dev/null", O_RDONLY);
-    char *const argv[] = {(char *)argv0, (char *)"-c", (char *)command, NULL};
-    execve(shell, argv, envp);
-    _exit(127);
-}
-
-char *shell_start(const char *command, pid_t *pid_out, int *output_fd)
+static char *start_capture(const char *exe, char *const argv[], int input_fd, pid_t *pid_out,
+                           int *output_fd)
 {
     /* Resolve everything before fork so the child can avoid allocator and environment locks. */
     char **envp = shell_build_child_env();
-    char *shell = shell_resolve();
-    const char *argv0 = strrchr(shell, '/');
-    argv0 = argv0 ? argv0 + 1 : shell;
 
     int pipe_fds[2];
     if (pipe(pipe_fds) < 0) {
         char *error = xasprintf("pipe: %s", strerror(errno));
-        free(shell);
+        free(envp);
+        return error;
+    }
+
+    /* A successful exec closes the writer. Never acknowledge a worker that failed to exec. */
+    int status_pipe[2] = {-1, -1};
+    if (input_fd >= 0 &&
+        (pipe(status_pipe) < 0 || fcntl(status_pipe[1], F_SETFD, FD_CLOEXEC) < 0)) {
+        char *error = xasprintf("worker status pipe: %s", strerror(errno));
+        if (status_pipe[0] >= 0) {
+            close(status_pipe[0]);
+            close(status_pipe[1]);
+        }
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
         free(envp);
         return error;
     }
@@ -90,9 +100,12 @@ char *shell_start(const char *command, pid_t *pid_out, int *output_fd)
     pid_t pid = spawn_fork();
     if (pid < 0) {
         char *error = xasprintf("fork: %s", strerror(errno));
+        if (input_fd >= 0) {
+            close(status_pipe[0]);
+            close(status_pipe[1]);
+        }
         close(pipe_fds[0]);
         close(pipe_fds[1]);
-        free(shell);
         free(envp);
         return error;
     }
@@ -103,21 +116,105 @@ char *shell_start(const char *command, pid_t *pid_out, int *output_fd)
         /* Backstop for a hax death no handler can see (SIGKILL, OOM): pdeathsig survives the
          * execve, so an exec-optimized `bash -c` leader dies with hax even then. SIGKILL,
          * not SIGTERM — a command that traps TERM must not outlive a dead hax either. */
-        spawn_child_die_with_parent(parent_pid, SIGKILL);
-        dup2(pipe_fds[1], STDOUT_FILENO);
-        dup2(pipe_fds[1], STDERR_FILENO);
+        spawn_child_die_with_parent(parent_pid, input_fd >= 0 ? SIGHUP : SIGKILL);
+        if (dup2(pipe_fds[1], STDOUT_FILENO) < 0)
+            goto child_error;
+        if (input_fd >= 0) {
+            close(status_pipe[0]);
+            if (dup2(input_fd, STDIN_FILENO) < 0)
+                goto child_error;
+            close(STDERR_FILENO);
+            (void)open("/dev/null", O_WRONLY);
+        } else {
+            dup2(pipe_fds[1], STDERR_FILENO);
+            close(STDIN_FILENO);
+            (void)open("/dev/null", O_RDONLY);
+        }
         if (pipe_fds[1] > STDERR_FILENO)
             close(pipe_fds[1]);
-        exec_shell_child(shell, argv0, command, envp);
+        execve(exe, argv, envp);
+    child_error:
+        if (input_fd >= 0) {
+            int error = errno;
+            (void)!write(status_pipe[1], &error, sizeof(error));
+        }
+        _exit(127);
     }
 
     close(pipe_fds[1]);
-    free(shell);
     free(envp);
-    shell_pgid_publish(pid);
+    shell_pgid_publish(input_fd >= 0 ? -pid : pid);
+    if (input_fd >= 0) {
+        close(status_pipe[1]);
+        int error = 0;
+        ssize_t n;
+        do {
+            n = read(status_pipe[0], &error, sizeof(error));
+        } while (n < 0 && errno == EINTR);
+        close(status_pipe[0]);
+        if (n != 0) {
+            close(pipe_fds[0]);
+            shell_stop_tree(pid, SHELL_FORCE);
+            shell_reap(pid);
+            return xasprintf("cannot start subagent: %s", strerror(error ? error : EIO));
+        }
+    }
     *pid_out = pid;
     *output_fd = pipe_fds[0];
     return NULL;
+}
+
+char *shell_start(const char *command, pid_t *pid_out, int *output_fd)
+{
+    char *shell = shell_resolve();
+    char *name = strrchr(shell, '/');
+    char *const argv[] = {name ? name + 1 : shell, (char *)"-c", (char *)command, NULL};
+    char *error = start_capture(shell, argv, -1, pid_out, output_fd);
+    free(shell);
+    return error;
+}
+
+static const char *program_name;
+
+void subagent_set_program(const char *program)
+{
+    program_name = program;
+}
+
+char *subagent_start(int input_fd, const char *preset, const char *resume, pid_t *pid,
+                     int *output_fd)
+{
+#ifdef __APPLE__
+    uint32_t size = 0;
+    _NSGetExecutablePath(NULL, &size);
+    char *exe = xmalloc(size);
+    if (_NSGetExecutablePath(exe, &size) != 0) {
+        free(exe);
+        return xstrdup("cannot resolve hax executable");
+    }
+#else
+    char *exe = NULL;
+#ifdef __linux__
+    if (access("/proc/self/exe", X_OK) == 0)
+        exe = xstrdup("/proc/self/exe");
+#endif
+    if (!exe)
+        exe = fs_which(program_name);
+    if (!exe)
+        return xstrdup("cannot resolve hax executable");
+#endif
+    char *argv[] = {exe, (char *)"--subagent-worker", (char *)(preset ? preset : resume),
+                    (char *)(preset ? resume : NULL), NULL};
+    char *error = start_capture(exe, argv, input_fd, pid, output_fd);
+    free(exe);
+    return error;
+}
+
+void subagent_stop(pid_t pid)
+{
+    /* Even a suspended worker must get to run its nested process-group cleanup hook. */
+    kill(pid, SIGHUP);
+    kill(pid, SIGCONT);
 }
 
 long shell_stop_grace_ms(void)

@@ -200,6 +200,14 @@ void model_probe_clear(struct model_probe *probe);
 
 struct model_meta; /* model_meta.h; opaque provider-owned storage */
 
+/* A single request frozen on the foreground thread. run and destroy must not access the
+ * provider, configuration, or any of the borrowed inputs used to prepare the request. */
+struct prepared_stream {
+    void (*run)(struct prepared_stream *request, stream_cb callback, void *user, http_tick_cb tick,
+                void *tick_user);
+    void (*destroy)(struct prepared_stream *request);
+};
+
 struct provider {
     const char *name;
     /* Stable selectable id (the factory name). Reasoning provenance and replay matching must use
@@ -223,6 +231,9 @@ struct provider {
      * received data; a nonzero return aborts the transfer. NULL disables ticking. */
     int (*stream)(struct provider *provider, const struct context *context, const char *model,
                   stream_cb callback, void *user, http_tick_cb tick, void *tick_user);
+    /* Optional speculative request after a successful turn. NULL declines background work. */
+    struct prepared_stream *(*prepare_stream)(struct provider *provider,
+                                              const struct context *context, const char *model);
     /* Print a provider-specific usage report. Return 0 on success or -1 after reporting an error;
      * cancellation also returns -1 but prints nothing. NULL means unsupported. */
     int (*query_usage)(struct provider *provider);

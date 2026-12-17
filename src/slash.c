@@ -211,7 +211,7 @@ static const struct slash_command COMMANDS[] = {
     {
         .name = "tasks",
         .summary = "list background tasks",
-        .usage = "[kill <id>... | kill all]",
+        .usage = "[kill <id>... | kill all | open | send <id> <message>]",
         .handler = run_tasks,
         .argument_choices = tasks_argument_choices,
         .later_usage = tasks_later_usage,
@@ -260,6 +260,7 @@ static const struct shortcut SHORTCUTS[] = {
      .description = "insert newline (terminal must be configured to send LF)"},
     {.key = "ctrl-x enter", .description = "queue a prompt for after the current task"},
     {.key = "ctrl-x q", .description = "manage queued prompts"},
+    {.key = "ctrl-x b", .description = "background a command or wait (ctrl-b on empty input)"},
     {.key = "esc", .description = "pause after the current step"},
     {.key = "esc esc", .description = "interrupt model or running tool immediately"},
     {.key = "ctrl-c", .description = "cancel current prompt line"},
@@ -831,12 +832,19 @@ static void tasks_argument_choices(struct agent_state *state, const char *preced
 
 static const char *tasks_later_usage(const char *preceding)
 {
+    if (!strcmp(preceding, "send"))
+        return "<id> <message>";
     return strcmp(preceding, "kill") == 0 ? "<id>... | all" : NULL;
 }
 
 static void run_tasks(const struct command_call *call)
 {
-    tasks_command(call->argument);
+    if (call->argument && !strcmp(call->argument, "open") && !config_bool("no_tasks")) {
+        free(call->state->pending_preseed);
+        call->state->pending_preseed = tasks_open();
+    } else {
+        tasks_command(call->argument);
+    }
 }
 
 static void run_session(const struct command_call *call)

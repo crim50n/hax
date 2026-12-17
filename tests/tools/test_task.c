@@ -344,6 +344,13 @@ static void test_exit_note_covers_uncollected_tasks(void)
     }
     EXPECT(quick_done);
 
+    /* Inspecting a task must leave its output pending for the model. */
+    if (quick_id) {
+        char *preview = task_preview(quick_id);
+        EXPECT_STR_EQ(preview, "leftover\n");
+        free(preview);
+    }
+
     note = task_exit_note();
     EXPECT(note != NULL);
     if (note && slow_id && quick_id) {
@@ -714,12 +721,14 @@ int main(int argc, char **argv)
     /* Kill waits sit out the full SIGTERM grace, so the default 2s would dominate the suite; tests
      * needing a real grace window override and restore this. */
     setenv("HAX_BASH_TIMEOUT_GRACE", TEST_KILL_GRACE, 1);
+    setenv("HAX_BASH_BACKGROUND_YIELD", "5s", 1);
     test_background_fast_command_returns_sync();
     test_background_fast_failure_returns_sync();
     test_background_detaches_and_wait_collects();
     test_timeout_detaches_instead_of_killing();
     test_kill_stops_process_tree();
     test_background_orphans_killed_at_yield();
+    setenv("HAX_BASH_BACKGROUND_YIELD", "5s", 1);
     test_background_orphans_killed_at_eof();
     test_adopted_orphans_killed_at_shell_exit();
     test_task_fds_not_inherited_by_later_commands();
@@ -733,6 +742,7 @@ int main(int argc, char **argv)
     test_running_task_cap_enforced();
     test_no_tasks_disables_background_and_tools();
     test_named_task_round_trip();
+    setenv("HAX_BASH_BACKGROUND_YIELD", "5s", 1);
     test_task_name_validation();
     task_registry_shutdown();
     free(self_path);

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,7 @@
 #include "agent_core.h"
 #include "agent_stream.h"
 #include "compact.h"
+#include "compact_text.h"
 #include "config.h"
 #include "harness.h"
 #include "item.h"
@@ -17,6 +19,8 @@
 #include "provider.h"
 #include "session.h"
 #include "xalloc.h"
+#include "providers/http_provider.h"
+#include "providers/registry.h"
 #include "system/clock.h"
 #include "transport/api_error.h"
 #include "transport/http.h"
@@ -360,10 +364,229 @@ static void test_applies_summary(void)
     struct context window = agent_session_context(&session);
     EXPECT(window.n_items == 2);
     EXPECT(window.items[0].origin == ITEM_ORIGIN_COMPACT_SEED);
+    EXPECT(strstr(window.items[0].text, "[user]\nold history") != NULL);
     EXPECT(window.items[1].kind == ITEM_TURN_USAGE);
 
     compact_result_destroy(&result);
     agent_session_free(&session);
+}
+
+static void test_background_summary(void)
+{
+    struct loopback server = {.hold = 1};
+    loopback_reply_ok(&server, 0,
+                      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"early summary\"},"
+                      "\"finish_reason\":\"stop\"}]}\n\n"
+                      "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":171300,"
+                      "\"completion_tokens\":10}}\n\ndata: [DONE]\n\n");
+    int port = loopback_start(&server);
+    EXPECT(port > 0);
+    if (port <= 0)
+        return;
+    char *url = xasprintf("http://127.0.0.1:%d/v1", port);
+    struct provider_def def = {.id = "test", .base_url = url, .no_efforts = 1};
+    struct provider *provider = http_provider_new(&def);
+    struct agent_session session;
+    init_session(&session);
+    reset_mock(MOCK_SUCCESS);
+    config_set_override("context_limit", "272000");
+    add_window_usage(&session, 171149);
+    compact_prepare(&session, provider, NULL);
+    EXPECT(!session.pending_summary);
+    add_window_usage(&session, 171150);
+    config_set_override("compact.background", "0");
+    compact_prepare(&session, provider, NULL);
+    EXPECT(!session.pending_summary);
+    config_set_override("compact.background", NULL);
+    compact_prepare(&session, provider, NULL);
+    EXPECT(session.pending_summary != NULL);
+
+    /* Grow past the original allocation while the server is withholding its reply. */
+    for (int i = 0; i < 10; i++)
+        agent_session_add_user(&session, "later instruction");
+    agent_session_append(&session, (struct item){.kind = ITEM_USER_MESSAGE,
+                                                 .origin = ITEM_ORIGIN_TASK_NOTE,
+                                                 .text = xstrdup("finished build")});
+    add_window_usage(&session, 231150);
+    EXPECT(compact_due(&session, provider, NULL));
+    EXPECT(items_context_floor(session.items, session.n_items) == 0);
+    loopback_release(&server);
+    loopback_stop(&server);
+    EXPECT(strstr(server.requests[0], "old history") != NULL);
+    EXPECT(strstr(server.requests[0], "later instruction") == NULL);
+    EXPECT(strstr(server.requests[0], "Summarize the conversation") != NULL);
+    size_t before = session.n_items;
+    int64_t deadline = monotonic_ms() + 2000;
+    while (!compact_collect(&session, provider) && monotonic_ms() < deadline)
+        sleep_ms(1);
+    EXPECT(session.n_items == before + 1);
+    EXPECT(!compact_collect(&session, provider));
+    EXPECT(compact_due(&session, provider, NULL));
+    struct compact_result result = run_compaction_as(&session, provider, NULL, COMPACT_THRESHOLD);
+    EXPECT(result.outcome == COMPACT_COMPLETE);
+    EXPECT(result.attempts == 1);
+    EXPECT(!session.pending_summary);
+    struct context window = agent_session_context(&session);
+    EXPECT(session.n_items == before + 3);
+    EXPECT(window.n_items == 1);
+    if (window.n_items == 1 && window.items[0].text) {
+        const char *seed = window.items[0].text;
+        EXPECT(strstr(seed, "early summary") != NULL);
+        EXPECT(strstr(seed, "[user]\nlater instruction") != NULL);
+        EXPECT(strstr(seed, "[task report]\nfinished build") != NULL);
+        EXPECT(session.items[before].usage &&
+               session.items[before].usage->usage.input_tokens == 171300);
+        EXPECT(session.items[before].origin == ITEM_ORIGIN_COMPACTION);
+    }
+    EXPECT(agent_user_turn_count(&session) == 11);
+    EXPECT(agent_session_last_context_tokens(&session) == -1);
+    compact_result_destroy(&result);
+    agent_session_free(&session);
+    provider->destroy(provider);
+    free(url);
+    config_set_override("context_limit", NULL);
+}
+
+struct mock_summary {
+    struct prepared_stream base;
+    enum mock_script script;
+};
+
+static void run_mock_summary(struct prepared_stream *request, stream_cb cb, void *user,
+                             http_tick_cb tick, void *tick_user)
+{
+    struct mock_summary *summary = (struct mock_summary *)request;
+    if (summary->script == MOCK_INCOMPLETE) {
+        while (!tick(tick_user))
+            sleep_ms(1);
+        return;
+    }
+    if (summary->script == MOCK_SUCCESS)
+        emit_text(cb, user, "prepared summary");
+    emit_done(cb, user, 123);
+}
+
+static void destroy_summary(struct prepared_stream *request)
+{
+    free(request);
+}
+
+static struct prepared_stream *prepare_mock_summary(struct provider *provider,
+                                                    const struct context *ctx, const char *model)
+{
+    (void)provider;
+    (void)ctx;
+    (void)model;
+    struct mock_summary *request = xmalloc(sizeof(*request));
+    request->base.run = run_mock_summary;
+    request->base.destroy = destroy_summary;
+    request->script = mock.script;
+    return &request->base;
+}
+
+static void test_background_fallback(void)
+{
+    struct agent_session session;
+    init_session(&session);
+    struct provider provider = {
+        .name = "test", .stream = mock_stream, .prepare_stream = prepare_mock_summary};
+    reset_mock(MOCK_NO_SUMMARY);
+    config_set_override("context_limit", "10000");
+    config_set_override("compact.keep_tokens", "0");
+    add_window_usage(&session, 6000);
+    compact_prepare(&session, &provider, NULL);
+    reset_mock(MOCK_SUCCESS);
+    agent_session_add_user(&session, "latest prompt");
+    add_window_usage(&session, 7500);
+    struct compact_result result = run_compaction_as(&session, &provider, NULL, COMPACT_THRESHOLD);
+    EXPECT(result.outcome == COMPACT_COMPLETE);
+    EXPECT(result.attempts == 2 && mock.stream_calls == 1);
+    EXPECT(session.n_items == 9);
+    EXPECT(session.items[5].usage && session.items[5].usage->usage.input_tokens == 123);
+    struct context window = agent_session_context(&session);
+    EXPECT(window.n_items == 2);
+    EXPECT(window.items[0].text && !strstr(window.items[0].text, "latest prompt"));
+    EXPECT(!session.pending_summary);
+    compact_result_destroy(&result);
+    agent_session_free(&session);
+    config_set_override("context_limit", NULL);
+    config_set_override("compact.keep_tokens", NULL);
+}
+
+static void test_background_updates_survive_smaller_window(void)
+{
+    struct agent_session session;
+    init_session(&session);
+    struct provider provider = {
+        .name = "test", .stream = mock_stream, .prepare_stream = prepare_mock_summary};
+    config_set_override("context_limit", "64000");
+    config_set_override("compact.threshold", "10");
+    reset_mock(MOCK_SUCCESS);
+    char *large = xmalloc(30001);
+    memset(large, 'x', 30000);
+    large[30000] = '\0';
+    agent_session_add_user(&session, large);
+    add_window_usage(&session, 5000);
+    compact_prepare(&session, &provider, NULL);
+    agent_session_add_user(&session, "revised requirements");
+    add_window_usage(&session, 6400);
+    struct compact_result result = run_compaction_as(&session, &provider, NULL, COMPACT_THRESHOLD);
+    EXPECT(result.outcome == COMPACT_COMPLETE && mock.stream_calls == 0);
+    struct context window = agent_session_context(&session);
+    struct compact_text text;
+    EXPECT(compact_text_fit(window.items, window.n_items, 500, &text) == 0);
+    EXPECT(text.text && strstr(text.text, "prepared summary"));
+    EXPECT(text.text && strstr(text.text, "revised requirements"));
+    EXPECT(text.text && strstr(text.text, "omitted"));
+    compact_text_destroy(&text);
+    compact_result_destroy(&result);
+
+    agent_session_add_user(&session, large);
+    free(large);
+    result = run_compaction(&session, &provider, NULL);
+    EXPECT(result.outcome == COMPACT_COMPLETE);
+    window = agent_session_context(&session);
+    EXPECT(items_token_estimate(window.items, window.n_items) < 6400);
+    compact_result_destroy(&result);
+    agent_session_free(&session);
+    config_set_override("compact.threshold", NULL);
+    config_set_override("context_limit", NULL);
+}
+
+static void test_stale_and_cancelled_summary(void)
+{
+    struct agent_session session;
+    init_session(&session);
+    struct provider provider = {
+        .name = "test", .stream = mock_stream, .prepare_stream = prepare_mock_summary};
+    config_set_override("context_limit", "10000");
+    add_window_usage(&session, 6000);
+    reset_mock(MOCK_SUCCESS);
+    compact_prepare(&session, &provider, NULL);
+    EXPECT(session.pending_summary != NULL);
+    char *large = xmalloc(12005);
+    memset(large, 'x', 12004);
+    large[12004] = '\0';
+    agent_session_add_user(&session, large);
+    free(large);
+    EXPECT(compact_due(&session, &provider, NULL));
+    struct compact_result result = run_compaction_as(&session, &provider, NULL, COMPACT_THRESHOLD);
+    EXPECT(result.outcome == COMPACT_COMPLETE && mock.stream_calls == 1);
+    EXPECT(!session.pending_summary);
+    compact_result_destroy(&result);
+
+    agent_session_add_user(&session, "continue");
+    add_window_usage(&session, 6000);
+    reset_mock(MOCK_INCOMPLETE);
+    compact_prepare(&session, &provider, NULL);
+    EXPECT(session.pending_summary != NULL);
+    reset_mock(MOCK_SUCCESS);
+    result = run_compaction(&session, &provider, NULL);
+    EXPECT(result.outcome == COMPACT_COMPLETE && mock.stream_calls == 1);
+    EXPECT(!session.pending_summary);
+    compact_result_destroy(&result);
+    agent_session_free(&session);
+    config_set_override("context_limit", NULL);
 }
 
 static void test_retried_attempt_usage_is_billed(void)
@@ -435,6 +658,7 @@ static void test_compacts_twice(void)
     struct context window = agent_session_context(&session);
     EXPECT(window.n_items == 2);
     EXPECT(window.items == &session.items[5]);
+    EXPECT(!strstr(window.items[0].text, "old history"));
 
     /* Cutting past a seed, as /undo does, falls back to the older one and then to no seed. */
     EXPECT(items_context_floor(session.items, 5) == 2);
@@ -655,6 +879,8 @@ static void test_length_limit_shrinks_text_on_unknown_window(void)
     struct compact_result result = run_compaction_as(&session, &provider, NULL, COMPACT_OVERFLOW);
     EXPECT(result.outcome == COMPACT_COMPLETE);
     EXPECT(mock.last_request_was_shortened);
+    struct context window = agent_session_context(&session);
+    EXPECT(items_token_estimate(window.items, window.n_items) < mock.reject_above);
 
     compact_result_destroy(&result);
     agent_session_free(&session);
@@ -728,6 +954,8 @@ static void test_resumed_session_floors_at_seed(void)
     struct context window = agent_session_context(&resumed);
     EXPECT(window.n_items == 2);
     EXPECT(window.items[0].origin == ITEM_ORIGIN_COMPACT_SEED);
+    EXPECT(strstr(window.items[0].text, "[user]\nold history") != NULL);
+    EXPECT(window.items[0].summary_bytes > 0);
 
     free(path);
     agent_session_free(&resumed);
@@ -955,6 +1183,10 @@ int main(void)
     test_due();
     test_due_counts_unsent_input();
     test_applies_summary();
+    test_background_summary();
+    test_background_fallback();
+    test_background_updates_survive_smaller_window();
+    test_stale_and_cancelled_summary();
     test_retried_attempt_usage_is_billed();
     test_cancelled_retry_usage_is_billed();
     test_compacts_twice();

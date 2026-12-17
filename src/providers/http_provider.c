@@ -33,6 +33,7 @@
 #include "text/url.h"
 #include "transport/api_error.h"
 #include "transport/http.h"
+#include "transport/retry.h"
 
 #define MESSAGES_DEFAULT_VERSION    "2023-06-01"
 #define MESSAGES_DEFAULT_MAX_TOKENS 32000
@@ -241,6 +242,8 @@ static char **build_headers(const struct http_provider *provider, const struct w
 
 struct http_stream {
     struct http_provider *provider;
+    const char *length_hint;
+    char **headers;          /* a prepared stream owns its already expanded credentials */
     const struct wire *wire; /* resolved for this request's model */
     const char *session_id;  /* the request's affinity id, never NULL */
     struct chat_cache_plan cache;
@@ -254,6 +257,8 @@ struct http_stream {
 static char **stream_build_headers(void *ctx)
 {
     struct http_stream *stream = ctx;
+    if (!stream->provider)
+        return string_array_concat((const char *const *)stream->headers, NULL);
     return build_headers(stream->provider, stream->wire, 1, stream->session_id);
 }
 
@@ -261,7 +266,7 @@ static void stream_parser_init(void *ctx, stream_cb callback, void *callback_use
 {
     struct http_stream *stream = ctx;
     struct wire_events_opts opts = {
-        .length_hint = stream->provider->length_hint,
+        .length_hint = stream->length_hint,
         .cache_write_1h = stream->cache.writes_bill_1h,
     };
     stream->wire->events_init(&stream->events, callback, callback_user, &opts);
@@ -409,9 +414,9 @@ static int request_reads_metadata(const struct http_provider *provider)
            provider->wire != &WIRE_OPENAI_RESPONSES;
 }
 
-static int http_provider_stream(struct provider *base, const struct context *context,
-                                const char *model, stream_cb callback, void *callback_user,
-                                http_tick_cb tick, void *tick_user)
+static int prepare_foreground(struct provider *base, const char *model,
+                              const struct wire **resolved, stream_cb callback, void *callback_user,
+                              http_tick_cb tick, void *tick_user)
 {
     struct http_provider *provider = (struct http_provider *)base;
     /* Bounded: a router-autoload probe can take minutes, and the request waits for that model
@@ -446,11 +451,17 @@ static int http_provider_stream(struct provider *base, const struct context *con
         }
     }
 
-    struct http_stream stream = {
-        .provider = provider,
-        .wire = wire,
-        .session_id = context->session_id ? context->session_id : provider_process_session_id(),
-    };
+    *resolved = wire;
+    return 0;
+}
+
+static char *build_stream_body(struct http_stream *stream, const struct context *context,
+                               const char *model)
+{
+    struct http_provider *provider = stream->provider;
+    struct provider *base = &provider->base;
+    const struct wire *wire = stream->wire;
+    stream->session_id = context->session_id ? context->session_id : provider_process_session_id();
     struct wire_body_opts opts = {
         .extra_body = provider->extra_body,
         .cache_ttl = provider->cache_ttl,
@@ -468,27 +479,33 @@ static int http_provider_stream(struct provider *base, const struct context *con
     } else {
         struct catalog_entry rates;
         model_meta_rates(base, model, &rates);
-        stream.cache = chat_plan_cache(&rates, provider->cache_mode, provider->cache_ttl);
-        opts.cache_markers = stream.cache.send_breakpoints;
-        opts.session_cache_key = provider->send_cache_key ? stream.session_id : NULL;
+        stream->cache = chat_plan_cache(&rates, provider->cache_mode, provider->cache_ttl);
+        opts.cache_markers = stream->cache.send_breakpoints;
+        opts.session_cache_key = provider->send_cache_key ? stream->session_id : NULL;
         opts.system_message = provider->system_message;
         opts.reasoning_replay = resolve_model_reasoning_replay(provider, model);
         opts.reasoning_format = provider->reasoning_format;
         opts.request_cost = provider->request_cost;
     }
 
-    stream.output_cap = request_output_cap(wire, provider->extra_body, opts.max_tokens);
-    char *body = wire_build_body(wire, context, provider_stable_id(base), model, &opts);
-    if (!body)
-        return -1;
+    stream->output_cap = request_output_cap(wire, provider->extra_body, opts.max_tokens);
+    return wire_build_body(wire, context, provider_stable_id(base), model, &opts);
+}
 
-    char *endpoint =
-        wire == provider->wire ? NULL : xasprintf("%s%s", provider->base_url, wire->path);
-    struct stream_retry request = {
-        .endpoint = endpoint ? endpoint : provider->endpoint,
+static char *stream_endpoint(const struct http_provider *provider, const struct wire *wire)
+{
+    return wire == provider->wire ? xstrdup(provider->endpoint)
+                                  : xasprintf("%s%s", provider->base_url, wire->path);
+}
+
+static struct stream_retry stream_request(struct http_stream *stream, const char *endpoint,
+                                          const char *body)
+{
+    return (struct stream_retry){
+        .endpoint = endpoint,
         .body = body,
         .body_len = strlen(body),
-        .ctx = &stream,
+        .ctx = stream,
         .build_headers = stream_build_headers,
         .parser_init = stream_parser_init,
         .parser_feed = handle_sse_data,
@@ -497,6 +514,21 @@ static int http_provider_stream(struct provider *base, const struct context *con
         .parser_complete = stream_parser_complete,
         .parser_usage = stream_parser_usage,
     };
+}
+
+static int http_provider_stream(struct provider *base, const struct context *context,
+                                const char *model, stream_cb callback, void *callback_user,
+                                http_tick_cb tick, void *tick_user)
+{
+    struct http_provider *provider = (struct http_provider *)base;
+    struct http_stream stream = {.provider = provider, .length_hint = provider->length_hint};
+    if (prepare_foreground(base, model, &stream.wire, callback, callback_user, tick, tick_user) < 0)
+        return -1;
+    char *body = build_stream_body(&stream, context, model);
+    if (!body)
+        return -1;
+    char *endpoint = stream_endpoint(provider, stream.wire);
+    struct stream_retry request = stream_request(&stream, endpoint, body);
     if (provider->auth.ops) {
         request.recover = stream_auth_recover;
         request.error_message = stream_auth_error_message;
@@ -507,6 +539,68 @@ static int http_provider_stream(struct provider *base, const struct context *con
     free(endpoint);
     free(body);
     return result;
+}
+
+struct prepared_http {
+    struct prepared_stream base;
+    struct http_stream stream;
+    struct retry_policy policy;
+    char *body;
+    char *endpoint;
+    char *length_hint;
+};
+
+static void run_prepared(struct prepared_stream *base, stream_cb callback, void *user,
+                         http_tick_cb tick, void *tick_user)
+{
+    struct prepared_http *prepared = (struct prepared_http *)base;
+    struct stream_retry request =
+        stream_request(&prepared->stream, prepared->endpoint, prepared->body);
+    request.policy = &prepared->policy;
+    request.finalize_on_cancel = 1;
+    stream_retry_run(&request, callback, user, tick, tick_user);
+}
+
+static void destroy_prepared(struct prepared_stream *base)
+{
+    struct prepared_http *prepared = (struct prepared_http *)base;
+    string_array_free(prepared->stream.headers);
+    free(prepared->body);
+    free(prepared->endpoint);
+    free(prepared->length_hint);
+    free(prepared);
+}
+
+/* The preceding turn prepared credentials. Never refresh or retry speculatively: a failed
+ * request falls back to the foreground path with its usual recovery policy when needed. */
+static struct prepared_stream *prepare_stream(struct provider *base, const struct context *context,
+                                              const char *model)
+{
+    struct http_provider *provider = (struct http_provider *)base;
+    const struct wire *wire = resolve_model_wire(provider, model);
+    if (!wire)
+        return NULL;
+    struct prepared_http *prepared = xcalloc(1, sizeof(*prepared));
+    prepared->base.run = run_prepared;
+    prepared->base.destroy = destroy_prepared;
+    struct http_stream *stream = &prepared->stream;
+    stream->provider = provider;
+    stream->wire = wire;
+    prepared->body = build_stream_body(stream, context, model);
+    if (!prepared->body) {
+        destroy_prepared(&prepared->base);
+        return NULL;
+    }
+    prepared->endpoint = stream_endpoint(provider, wire);
+    prepared->policy = retry_policy_default();
+    prepared->policy.max_attempts = 1;
+    if (provider->length_hint)
+        prepared->length_hint = xstrdup(provider->length_hint);
+    stream->length_hint = prepared->length_hint;
+    stream->headers = stream_build_headers(stream);
+    stream->provider = NULL;
+    stream->session_id = NULL;
+    return &prepared->base;
 }
 
 static void http_provider_destroy(struct provider *base)
@@ -1078,6 +1172,7 @@ struct provider *http_provider_new(const struct provider_def *def)
     provider->base.name = provider->name;
     provider->base.catalog_id = provider->catalog_id;
     provider->base.stream = http_provider_stream;
+    provider->base.prepare_stream = prepare_stream;
     if (metadata_api == HTTP_METADATA_ANTHROPIC) {
         provider->base.list_models = anthropic_list_models;
         provider->base.probe_model = anthropic_probe_model;

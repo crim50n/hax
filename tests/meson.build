@@ -219,6 +219,7 @@ e2e_scenarios = [
     'repl_status',
     'repl_status_label',
     'repl_status_tools',
+    'subagent',
     'usage',
 ]
 

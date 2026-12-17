@@ -45,6 +45,15 @@ def test_portable(exe: Path, work: Path, env: dict[str, str]) -> None:
     assert result.stdout.strip() == b"portable answer", result
     session = next((install / "Data/state/sessions").rglob("*.jsonl"))
     original_size = session.stat().st_size
+    env["HAX_MOCK_SUBAGENT_SCRIPT"] = "child.txt"
+    (work / "portable.txt").write_bytes(
+        b'tool subagent {"agent":"review","prompt":"check"}\nend-turn\n'
+        b"text Waiting\nend-turn\ntext Done\nend-turn\n"
+    )
+    output = run("--json", "--no-session", "delegate").stdout.decode()
+    assert output.count("Child café 中") == 1, output
+    assert not list(install.rglob("requests-*.jsonl"))
+    (work / "portable.txt").write_bytes(b"text portable answer\nend-turn\n")
     moved = work / "moved folder"
     relative = session.relative_to(install)
     install = install.rename(moved)
@@ -184,6 +193,20 @@ def main() -> None:
         script.write_bytes(b"text resumed\nend-turn\n")
         assert run("-c", "-p", "again") == "resumed"
         assert acl(session) == private_acl
+
+        env["HAX_MOCK_SUBAGENT_SCRIPT"] = "child.txt"
+        (work / "child.txt").write_bytes("text Child café 中\nend-turn\n".encode())
+        script.write_bytes(
+            b'tool subagent {"agent":"explore","prompt":"first"}\nend-turn\n'
+            b'tool task_wait {"id":"t1"}\nend-turn\n'
+            b'tool subagent {"sessionID":"t1","prompt":"again"}\nend-turn\n'
+            b"text Done\nend-turn\ntext Done\nend-turn\n"
+        )
+        output = run("--json", "delegate")
+        assert output.count("Child café 中") == 2, output
+        assert output.rfind("Child café 中") < output.rfind('"kind":"assistant"'), output
+        assert json.loads(output.splitlines()[-1])["text"] == "Done", output
+        del env["HAX_MOCK_SUBAGENT_SCRIPT"]
 
         link = work / "sub dir/alias"
         try:

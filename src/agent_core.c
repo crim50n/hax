@@ -9,6 +9,7 @@
 #include "agent_stream.h"
 #include "agent_usage.h"
 #include "buf.h"
+#include "compact.h"
 #include "config.h"
 #include "diag.h"
 #include "effort.h"
@@ -59,7 +60,7 @@ static const char DEFAULT_SYSTEM_PROMPT[] =
     "change. Put minor points last. If you found no issues, say so briefly.";
 
 static const struct tool *const TOOLS[] = {
-    &TOOL_READ, &TOOL_EDIT, &TOOL_WRITE, &TOOL_SHELL, &TOOL_TASK_WAIT,
+    &TOOL_READ, &TOOL_EDIT, &TOOL_WRITE, &TOOL_SHELL, &TOOL_TASK_WAIT, &TOOL_SUBAGENT,
 };
 #define N_TOOLS (sizeof(TOOLS) / sizeof(TOOLS[0]))
 
@@ -250,6 +251,7 @@ void agent_session_init(struct agent_session *session, struct provider *provider
 
 void agent_session_reconfigure(struct agent_session *session, struct provider *provider)
 {
+    compact_cancel(session, NULL);
     char *new_model = selected_model(provider);
     char *new_model_label = resolve_model_label(provider, new_model);
     free(session->model);
@@ -284,6 +286,7 @@ int agent_session_resync_effort(struct agent_session *session, struct provider *
         free(effort);
         return 0;
     }
+    compact_cancel(session, provider);
     if (previous)
         *previous = session->effort;
     else
@@ -297,6 +300,7 @@ int agent_session_resync_effort(struct agent_session *session, struct provider *
 
 void agent_session_free(struct agent_session *session)
 {
+    compact_cancel(session, NULL);
     for (size_t i = 0; i < session->n_items; i++)
         item_free(&session->items[i]);
     free(session->items);
@@ -313,6 +317,7 @@ void agent_session_free(struct agent_session *session)
 
 void agent_session_reset(struct agent_session *session)
 {
+    compact_cancel(session, NULL);
     for (size_t i = 0; i < session->n_items; i++)
         item_free(&session->items[i]);
     session->n_items = 0;
@@ -326,6 +331,7 @@ void agent_session_reset(struct agent_session *session)
 
 void agent_session_retire(struct agent_session *session, size_t from)
 {
+    compact_cancel(session, NULL);
     if (from >= session->n_items)
         return;
     size_t count = session->n_items - from;

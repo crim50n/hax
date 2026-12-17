@@ -434,6 +434,8 @@ void agent_apply_settings(struct agent_state *state, struct provider *provider,
 {
     struct agent_session *session = state->session;
     struct provider *previous_provider = state->provider;
+    compact_cancel(session, previous_provider);
+    agent_flush_logs(state->transcript, state->session_log, session->items, session->n_items);
     int provider_changed = provider != previous_provider;
     /* Snapshot the model before reconfigure overwrites it, to tell a real
      * /model change from a /provider or /effort apply that left it the same. */
@@ -527,7 +529,8 @@ static void apply_resumed(struct agent_state *state, const struct agent_resumed 
 /* Interactive front for agent_finalize_tasks: announce the stop before the kill. */
 static void finalize_tasks(struct agent_state *state)
 {
-    size_t running_tasks = task_running_count();
+    compact_cancel(state->session, state->provider);
+    size_t running_tasks = task_outstanding_count();
     if (running_tasks > 0) {
         ui_note("stopping %zu running background task%s", running_tasks,
                 running_tasks == 1 ? "" : "s");
@@ -721,6 +724,8 @@ void agent_undo(struct agent_state *state, size_t turn_index)
         cut_index--;
 
     size_t removed_turns = agent_user_turn_count(session) - turn_index;
+    compact_cancel(session, state->provider);
+    agent_flush_logs(state->transcript, state->session_log, session->items, session->n_items);
 
     /* Record the cut before applying it; on I/O failure bail with history intact, or the file
      * would keep the old branch as live and the next append would extend it. */
@@ -730,6 +735,8 @@ void agent_undo(struct agent_state *state, size_t turn_index)
         return;
     }
 
+    /* The log already ends at the cut. Don't append a report from the discarded branch. */
+    task_registry_shutdown();
     char heading[64];
     snprintf(heading, sizeof(heading), "undid %zu user turn%s", removed_turns,
              removed_turns == 1 ? "" : "s");
@@ -785,6 +792,7 @@ void agent_fork(struct agent_state *state, size_t turn_index)
     session_log_set_meta(new_session_log, agent_provider_log_name(state->provider), session->model,
                          session->model_label, session->effort, config_str("preset"));
     free(new_path);
+    finalize_tasks(state);
     session_log_close(state->session_log);
     state->session_log = new_session_log;
 
@@ -1097,6 +1105,8 @@ static void set_resume_state(struct agent_state *state, const struct agent_loop_
     switch (result->outcome) {
     case AGENT_LOOP_COMPLETE:
         clear_resume_state(state);
+        if (interrupt_pause_requested() && task_has_pending())
+            state->resume_reason = AGENT_RESUME_PAUSED;
         return;
     case AGENT_LOOP_PAUSED:
         state->resume_reason = AGENT_RESUME_PAUSED;
@@ -1216,6 +1226,7 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
         input_set_empty_submit(input, resume_placeholder(state.resume_reason));
         char *line = next_prompt;
         next_prompt = NULL;
+        int background_resume = 0;
         if (line) {
             history_render_user(&render, line);
         } else {
@@ -1226,13 +1237,22 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
             }
             cursor_show();
             /* A runtime theme change recolors the next prompt. */
-            line = input_readline(input, build_prompt(prompt_buffer, sizeof(prompt_buffer)));
+            int watch = state.resume_reason == AGENT_RESUME_NONE && current_provider &&
+                        session.model && *session.model && task_has_pending();
+            line = input_readline(input, build_prompt(prompt_buffer, sizeof(prompt_buffer)),
+                                  watch ? task_notes_ready : NULL);
+            if (watch && line && !*line && task_notes_ready()) {
+                inbox_resume_draft(state.inbox, input);
+                background_resume = 1;
+            }
             cursor_hide();
         }
         if (!line)
             break;
+        if (compact_collect(&session, current_provider))
+            agent_flush_logs(transcript, state.session_log, session.items, session.n_items);
         /* Empty input continues only resumable turns. */
-        if (!*line && state.resume_reason == AGENT_RESUME_NONE) {
+        if (!*line && !background_resume && state.resume_reason == AGENT_RESUME_NONE) {
             free(line);
             continue;
         }
@@ -1276,6 +1296,8 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
          * terminal. */
         disp_block_separator(&render.disp);
         if (agent_wait_model_meta(&state, current_provider) != 0) {
+            if (background_resume)
+                state.resume_reason = AGENT_RESUME_PAUSED;
             return_unsent_prompt(&render, input, line);
             free(line);
             continue;
@@ -1288,6 +1310,8 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
             /* An Esc during compaction stops the send as well: nothing launches after it. A
              * compaction it cut short stays due. */
             if (agent_interrupt_signal() != AGENT_SIGNAL_NONE) {
+                if (background_resume)
+                    state.resume_reason = AGENT_RESUME_PAUSED;
                 return_unsent_prompt(&render, input, line);
                 free(line);
                 continue;
@@ -1301,7 +1325,9 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
         int continued = 0;
         /* Boundaries precede fresh prompts. An empty send asks the recorded tail how to
          * continue, so a compaction seed just appended above supersedes an older marker. */
-        if (*line) {
+        if (background_resume) {
+            continued = 1;
+        } else if (*line) {
             agent_session_add_user(&session, line);
         } else {
             switch (agent_session_resume_tail(&session)) {

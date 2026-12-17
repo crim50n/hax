@@ -62,8 +62,8 @@ static const char TASK_WAIT_DESCRIPTION[] =
     "Wait on one background task; returns the output it produced since you last saw it plus "
     "its status.\n"
     "\n"
-    "Returns immediately for an already-finished task (this is also how you collect a task "
-    "announced as finished), and returns early when a different task finishes so you can react "
+    "Returns immediately for an already-finished task. Output already delivered in a completion "
+    "note is not repeated. Returns early when a different task finishes so you can react "
     "to it. Wait on the task whose result you need next; do not poll in a loop of short waits.\n"
     "\n"
 #ifdef _WIN32

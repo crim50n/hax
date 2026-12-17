@@ -223,6 +223,8 @@ json_t *item_to_json(const struct item *item)
     json_t *object = json_object();
     json_set_optional_string(object, "kind", item_kind_name(item->kind));
     json_set_optional_string(object, "text", item->text);
+    if (item->summary_bytes)
+        json_object_set_new(object, "summary_bytes", json_integer((json_int_t)item->summary_bytes));
     json_set_optional_string(object, "call_id", item->call_id);
     json_set_optional_string(object, "tool_name", item->tool_name);
     json_set_optional_string(object, "arguments", item->tool_arguments_json);
@@ -268,6 +270,10 @@ int item_from_json(const json_t *object, struct item *out)
         return -1;
     out->kind = kind;
     out->text = json_dup_string(object, "text");
+    json_int_t summary_bytes = json_integer_value(json_object_get(object, "summary_bytes"));
+    if (out->text && summary_bytes > 0 && (uint64_t)summary_bytes < strlen(out->text) &&
+        out->text[summary_bytes] == '\n')
+        out->summary_bytes = (size_t)summary_bytes;
     out->call_id = json_dup_string(object, "call_id");
     out->tool_name = json_dup_string(object, "tool_name");
     out->tool_arguments_json = json_dup_string(object, "arguments");
@@ -366,10 +372,18 @@ static char *encode_cwd(const char *cwd)
     return xasprintf("%s.%016llx", slug, (unsigned long long)hash);
 }
 
+static const char *worker_suffix = "";
+
+void session_use_worker_storage(int read_only)
+{
+    /* A normal bucket ends in a hex hash. Keep the two-level layout for retention scans. */
+    worker_suffix = read_only ? ".worker-read" : ".worker";
+}
+
 static char *session_directory(const char *cwd)
 {
     char *encoded_cwd = encode_cwd(cwd);
-    char *relative_path = xasprintf("sessions/%s", encoded_cwd);
+    char *relative_path = xasprintf("sessions/%s%s", encoded_cwd, worker_suffix);
     char *directory = xdg_hax_state_path(relative_path);
     free(relative_path);
     free(encoded_cwd);

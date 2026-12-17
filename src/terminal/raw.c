@@ -37,5 +37,5 @@ int raw_read(unsigned char *out, int timeout_ms)
     do {
         n = read(STDIN_FILENO, out, 1);
     } while (n < 0 && errno == EINTR);
-    return (int)n;
+    return n == 0 ? -1 : (int)n;
 }

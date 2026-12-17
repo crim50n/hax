@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "compact_text.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,9 +124,9 @@ static void append_item(struct buf *out, const struct text_turn *turn, size_t in
     switch (item->kind) {
     case ITEM_USER_MESSAGE:
         if (item->text && *item->text)
-            append_block(out, "[user]", item->text,
-                         level >= LEVEL_DIALOGUE && index != turn->latest_prompt ? &CLIP_TEXT
-                                                                                 : NULL);
+            append_block(
+                out, item->origin == ITEM_ORIGIN_TASK_NOTE ? "[task report]" : "[user]", item->text,
+                level >= LEVEL_DIALOGUE && index != turn->latest_prompt ? &CLIP_TEXT : NULL);
         break;
     case ITEM_ASSISTANT_MESSAGE:
         if (item->text && *item->text && (level < LEVEL_DIALOGUE || !turn->uses_tools))
@@ -176,6 +177,66 @@ static char *render_turn(const struct text_turn *turn, enum turn_level level)
     if (level == LEVEL_DIALOGUE && turn->uses_tools && (out.len > 0 || !turn->continues_tool_use))
         buf_append_str(&out, "[assistant's tool use omitted]\n\n");
     return out.data ? buf_steal(&out) : xstrdup("");
+}
+
+/* A single prompt or reply can fill the excerpt. Keep its label and newest text even
+ * when a single line is longer than the entire budget. */
+static void append_recent_fragment(struct buf *out, const char *part, long budget)
+{
+    static const char marker[] = "\n[... text omitted ...]\n";
+    size_t bytes = (size_t)budget * TOKEN_ESTIMATE_BYTES;
+    if (bytes < sizeof(marker) + 32)
+        return;
+    size_t keep =
+        bytes - sizeof(marker) - 3; /* tail may extend to the start of a UTF-8 character */
+    size_t head = utf8_char_start(part, keep / OUTPUT_CAP_HEAD_DIVISOR);
+    size_t tail = utf8_char_start(part, strlen(part) - (keep - head));
+    buf_append(out, part, head);
+    buf_append_str(out, marker);
+    buf_append_str(out, part + tail);
+}
+
+char *compact_text_recent(const struct item *items, size_t count, long budget)
+{
+    if (budget <= 0 || !count)
+        return NULL;
+    struct buf out;
+    buf_init(&out);
+    char **parts = xmalloc(count * sizeof(*parts));
+    size_t n = 0;
+    size_t bytes = 0;
+    for (size_t end = count; end;) {
+        size_t start = end - 1;
+        while (start && items[start].kind != ITEM_TURN_BOUNDARY)
+            start--;
+        struct text_turn turn = {
+            .items = items + start,
+            .n_items = end - start,
+            .latest_prompt = SIZE_MAX,
+        };
+        char *part = render_turn(&turn, LEVEL_WHOLE);
+        if (budget != LONG_MAX && bytes_token_estimate(bytes + strlen(part)) > budget) {
+            free(part);
+            part = render_turn(&turn, LEVEL_OUTPUTS_CLIPPED);
+            if (bytes_token_estimate(bytes + strlen(part)) > budget) {
+                if (!bytes)
+                    append_recent_fragment(&out, part, budget);
+                free(part);
+                break;
+            }
+        }
+        bytes += strlen(part);
+        parts[n++] = part;
+        end = start;
+    }
+    while (n) {
+        char *part = parts[--n];
+        if (*part)
+            buf_append_str(&out, part);
+        free(part);
+    }
+    free(parts);
+    return out.data;
 }
 
 /* A marker can outgrow what it replaces, such as a short tool result, so a level that would
@@ -263,11 +324,20 @@ static void append_gap(struct buf *out, size_t turns)
     buf_append_str(out, marker);
 }
 
-static void append_seed(struct buf *out, const struct item *items, size_t n_items)
+static void append_seed(struct buf *out, const struct item *items, size_t n_items, int shorten)
 {
-    for (size_t i = 0; i < n_items; i++)
-        if (is_seed(&items[i]))
-            append_block(out, "[earlier summary]", items[i].text ? items[i].text : "", NULL);
+    for (size_t i = 0; i < n_items; i++) {
+        const struct item *item = &items[i];
+        if (!is_seed(item))
+            continue;
+        if (shorten && item->summary_bytes) {
+            buf_append_str(out, "[earlier summary]\n");
+            buf_append(out, item->text, item->summary_bytes);
+            buf_append_str(out, "\n[earlier transcript omitted]\n\n");
+        } else {
+            append_block(out, "[earlier summary]", item->text ? item->text : "", NULL);
+        }
+    }
 }
 
 /* Raise levels oldest turn first, every turn reaching a level before any reaches the next, until
@@ -302,7 +372,7 @@ int compact_text_fit(const struct item *items, size_t n_items, long max_tokens,
     struct text_turn *turns = split_turns(items, n_items, &n_turns);
     struct buf seed;
     buf_init(&seed);
-    append_seed(&seed, items, n_items);
+    append_seed(&seed, items, n_items, 0);
 
     size_t whole = seed.len;
     for (size_t i = 0; i < n_turns; i++)
@@ -316,9 +386,18 @@ int compact_text_fit(const struct item *items, size_t n_items, long max_tokens,
         size_t gap_room = gaps.len;
         buf_free(&gaps);
         if (!shorten_to_fit(turns, n_turns, seed.len + gap_room, max_tokens)) {
+            /* A previous checkpoint may come from a much larger model. Keep its summary
+             * intact, but let its transcript go before abandoning recovery altogether. */
             buf_free(&seed);
-            free_turns(turns, n_turns);
-            return -1;
+            buf_init(&seed);
+            append_seed(&seed, items, n_items, 1);
+            for (size_t i = 0; i < n_turns; i++)
+                turns[i].level = LEVEL_WHOLE;
+            if (!shorten_to_fit(turns, n_turns, seed.len + gap_room, max_tokens)) {
+                buf_free(&seed);
+                free_turns(turns, n_turns);
+                return -1;
+            }
         }
     }
 

@@ -107,22 +107,21 @@ static void test_wait_returns_early_when_other_task_finishes(void)
     EXPECT(strstr(out, "— another task finished") != NULL);
     free(out);
 
-    /* The finished task is announced by the note and remains collectable. */
+    EXPECT(task_notes_ready());
     char *note = task_collect_notes();
     EXPECT(note != NULL);
     if (note) {
         char *header = xasprintf("[task %s finished (exit 0)", quick_id);
         EXPECT(strstr(note, header) != NULL);
         free(header);
-        /* Announce-only: status and pending size, never the output body or command. */
-        EXPECT(strstr(note, "quick-done") == NULL);
+        EXPECT(strstr(note, "quick-done") != NULL);
         EXPECT(strstr(note, "sleep") == NULL);
-        EXPECT(strstr(note, " output pending]") != NULL);
     }
     free(note);
 
+    EXPECT(!task_notes_ready());
     out = wait_for_id(quick_id, 1);
-    EXPECT(strstr(out, "quick-done") != NULL);
+    EXPECT(strstr(out, "quick-done") == NULL);
     EXPECT(strstr(out, "finished (exit 0)") != NULL);
     free(out);
 
@@ -154,7 +153,7 @@ static void test_wait_after_empty_note_reports_status(void)
     }
     EXPECT(note != NULL);
     if (note)
-        EXPECT(strstr(note, "; no output; nothing to collect]") != NULL);
+        EXPECT(strstr(note, "; no output]") != NULL);
     free(note);
 
     /* The note collected the task: it leaves the listing but still answers by id. */

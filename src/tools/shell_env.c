@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "config.h"
 #include "xalloc.h"
 #include "text/fmt.h"
 
@@ -96,19 +97,21 @@ static int entry_is_overridden(const char *entry, const char *const *dynamic, si
     return 0;
 }
 
+int shell_child_depth(void)
+{
+    const char *value = getenv("HAX_SUBAGENT_DEPTH");
+    int depth = 0;
+    if (value && *value && (!parse_int(value, &depth) || depth < 0))
+        return HAX_SUBAGENT_MAX_DEPTH;
+    return depth >= HAX_SUBAGENT_MAX_DEPTH ? depth : depth + 1;
+}
+
 static const char *subagent_depth_assignment(void)
 {
     static char assignment[64];
 
-    if (!assignment[0]) {
-        const char *value = getenv("HAX_SUBAGENT_DEPTH");
-        int depth = 0;
-        /* Malformed inherited depth must fail closed at the recursion cap. */
-        if (value && *value && (!parse_int(value, &depth) || depth < 0))
-            depth = HAX_SUBAGENT_MAX_DEPTH;
-        int child_depth = depth >= HAX_SUBAGENT_MAX_DEPTH ? depth : depth + 1;
-        snprintf(assignment, sizeof(assignment), "HAX_SUBAGENT_DEPTH=%d", child_depth);
-    }
+    if (!assignment[0])
+        snprintf(assignment, sizeof(assignment), "HAX_SUBAGENT_DEPTH=%d", shell_child_depth());
     return assignment;
 }
 
@@ -122,11 +125,13 @@ char **shell_build_child_env(void)
     while (environ[inherited_count])
         inherited_count++;
 
-    size_t dynamic_count = selection_count + 1;
-    const char **dynamic = xmalloc(dynamic_count * sizeof(*dynamic));
+    size_t dynamic_count = selection_count;
+    const char **dynamic = xmalloc((dynamic_count + 2) * sizeof(*dynamic));
     for (size_t i = 0; i < selection_count; i++)
         dynamic[i] = selection_env[i];
-    dynamic[selection_count] = subagent_depth_assignment();
+    dynamic[dynamic_count++] = subagent_depth_assignment();
+    if (config_bool("no_session"))
+        dynamic[dynamic_count++] = "HAX_NO_SESSION=1";
 
     size_t fixed_count = sizeof(FIXED_OVERRIDES) / sizeof(FIXED_OVERRIDES[0]);
     char **child_env =
