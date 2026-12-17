@@ -51,9 +51,9 @@ clear its quarantine flag with `xattr -d com.apple.quarantine hax`.
 
 ### Android ARM64 (Termux)
 
-Download the `android-aarch64.tar.gz` build from [Releases](../../releases). It uses Android DNS
-and Termux's `libcurl` and CA certificates. The `linux-aarch64` build can start in Termux but
-fail to connect to providers.
+On Android 8.0 or later, download the `android-aarch64.tar.gz` build from
+[Releases](../../releases). It uses Android DNS and Termux's `libcurl` and CA certificates.
+The `linux-aarch64` build can start in Termux but fail to connect to providers.
 
 In Termux, run the following from the directory containing the downloaded archive (replace
 `X.Y.Z+xN` with the release version):

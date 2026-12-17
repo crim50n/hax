@@ -11,9 +11,9 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ### Added
 
-- Use `hax-0.7.0+x3-android-aarch64.tar.gz` on ARM64 phones running Termux. It uses Android DNS
-  and Termux's CA certificates so `/login` and provider requests work without manual network
-  configuration.
+- Use `hax-0.7.0+x3-android-aarch64.tar.gz` in Termux on ARM64 devices with Android 8.0 or later.
+  It uses Android DNS and Termux's CA certificates so `/login` and provider requests work without
+  manual network configuration.
 
 ## [0.7.0+x2] - 2026-12-17
 

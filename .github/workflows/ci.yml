@@ -9,6 +9,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  android:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build pkg-config
+      - name: Cross-compile and verify Termux ARM64 binary
+        run: |
+          scripts/build_android.sh
+          tar -C build-android -czf hax-android-aarch64.tar.gz hax
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-android-aarch64
+          path: hax-android-aarch64.tar.gz
+          if-no-files-found: error
+
   windows:
     # Tag builds are already tested by the release workflow.
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}

@@ -27,6 +27,7 @@ the release. Prerelease tags (`-rc.N`) are published as GitHub prereleases.
 
 ## Android binary
 
+Pushes and pull requests build the `binary-android-aarch64` artifact for testing in Termux.
 [`scripts/build_android.sh`](../scripts/build_android.sh) cross-compiles the Termux binary on
 x86_64 Debian or Ubuntu. Install `curl meson ninja-build pkg-config` and set `ANDROID_NDK_HOME`
 to the Android NDK directory. The script downloads the ARM64 libraries from Termux's signed
