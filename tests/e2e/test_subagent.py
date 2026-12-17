@@ -12,13 +12,17 @@ def test_parallel_children_wake_parent() -> None:
     home, work = harness.make_home()
     os.mkfifo(work / "first")
     os.mkfifo(work / "second")
-    (work / "child").write_text(
-        'tool bash {"command":"if mkdir lock 2>/dev/null; then cat first; else cat second; fi"}\n'
-        "end-turn\ntext Child answer.\nend-turn\n"
+    # Give each worker its own gate before starting the next. Both reopen the same
+    # script for their second turn, skipping the initial tool call.
+    os.mkfifo(work / "child")
+    (work / "one").write_text('tool bash {"command":"cat first"}\nend-turn\n')
+    (work / "two").write_text(
+        'tool bash {"command":"cat second"}\nend-turn\ntext Child answer.\nend-turn\n'
     )
     term = harness.Terminal(
         """
         tool subagent {"prompt":"first","description":"One"}
+        tool bash {"command":"cat one > child && mv two child"}
         tool subagent {"prompt":"second","description":"Two"}
         end-turn
         text Both started.
@@ -51,12 +55,14 @@ def test_parallel_children_wake_parent() -> None:
     term.wait_for("sent to t2")
     term.write_fifo(work / "first", "first\n")
     term.wait_for("One finished.")
+    screen = term.screen()
+    harness.expect("subagent sessionID=t1 finished" in screen, screen)
+    harness.expect("subagent sessionID=t2 finished" not in screen, screen)
     term.write_fifo(work / "second", "second\n")
     term.wait_for("Both finished.")
     screen = term.screen()
     harness.expect(screen.count("Child answer.") == 2, screen)
-    for name in ("t1", "t2"):
-        harness.expect(f"subagent sessionID={name} finished" in screen, screen)
+    harness.expect("subagent sessionID=t2 finished" in screen, screen)
 
 
 def test_stop_worker() -> None:
