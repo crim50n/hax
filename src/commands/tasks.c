@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "xalloc.h"
+#include "render/spinner.h"
 #include "terminal/ansi.h"
 #include "terminal/picker.h"
 #include "terminal/ui.h"
@@ -107,32 +108,68 @@ void tasks_choices(const char *preceding, struct completion *choices)
     free(tasks);
 }
 
+struct task_picker {
+    struct task_info *tasks;
+    size_t count;
+    char (*details)[64];
+};
+
+static int refresh_tasks(void *user)
+{
+    struct task_picker *picker = user;
+    /* The picker owns input: no tasks can be added or collected while it is open. */
+    struct task_info *tasks = NULL;
+    if (task_list(&tasks) != picker->count) {
+        free(tasks);
+        picker->count = 0;
+        return -1;
+    }
+    free(picker->tasks);
+    picker->tasks = tasks;
+    int interval = -1;
+    const char *glyph = spinner_glyph_now();
+    for (size_t i = 0; i < picker->count; i++) {
+        const struct task_info *task = &picker->tasks[i];
+        char elapsed[16];
+        format_duration(elapsed, sizeof(elapsed), task->elapsed_ms);
+        if (task->running)
+            interval = SPINNER_FRAME_INTERVAL_MS;
+        snprintf(picker->details[i], sizeof(picker->details[i]), "%s %s · %s",
+                 task->running ? glyph : "done", task->subagent ? "agent" : "shell", elapsed);
+    }
+    return interval;
+}
+
 char *tasks_open(void)
 {
-    struct task_info *tasks = NULL;
-    size_t count = task_list(&tasks);
+    struct task_picker picker = {0};
+    size_t count = task_list(&picker.tasks);
+    picker.count = count;
+    picker.details = xcalloc(count ? count : 1, sizeof(*picker.details));
     struct picker_item *items = xcalloc(count ? count : 1, sizeof(*items));
     for (size_t i = 0; i < count; i++) {
-        char *label = flatten_for_display(tasks[i].command);
-        items[i].label = xasprintf("%s  %s", tasks[i].id, label);
+        char *label = flatten_for_display(picker.tasks[i].command);
+        items[i].label = xasprintf("%s  %s", picker.tasks[i].id, label);
         free(label);
-        items[i].detail = tasks[i].subagent ? "agent" : "shell";
-        items[i].description = tasks[i].subagent ? "Enter send follow-up · Ctrl-D stop"
-                                                 : "Enter show output · Ctrl-D stop";
+        items[i].detail = picker.details[i];
+        items[i].description = picker.tasks[i].subagent ? "Enter send follow-up · Ctrl-D stop"
+                                                        : "Enter show output · Ctrl-D stop";
     }
     int stop = 0;
     long choice = picker_run(&(struct picker_opts){.title = "Background tasks",
                                                    .items = items,
                                                    .item_count = count,
                                                    .empty_message = "no background tasks",
+                                                   .refresh = refresh_tasks,
+                                                   .refresh_user = &picker,
                                                    .alternate = &stop});
     char *seed = NULL;
-    if (choice >= 0) {
-        const char *id = tasks[choice].id;
+    if (choice >= 0 && (size_t)choice < picker.count) {
+        const char *id = picker.tasks[choice].id;
         if (stop) {
             size_t stopped = task_stop(&id, 1);
             printf("  stopped %zu task%s\n", stopped, stopped == 1 ? "" : "s");
-        } else if (tasks[choice].subagent)
+        } else if (picker.tasks[choice].subagent)
             seed = xasprintf("/tasks send %s ", id);
         else {
             char *text = task_preview(id);
@@ -144,7 +181,8 @@ char *tasks_open(void)
     for (size_t i = 0; i < count; i++)
         free((char *)items[i].label);
     free(items);
-    free(tasks);
+    free(picker.details);
+    free(picker.tasks);
     return seed;
 }
 

@@ -9,16 +9,24 @@
  * Non-tty input uses canonical one-line reads without prompts or editing. */
 
 struct input;
+struct buf;
+
+/* Optional activity above the prompt. Draw one row fitting max_cells and return its
+ * cell count, or zero when idle. Both callbacks run on the editor thread. */
+struct input_watch {
+    int (*status)(struct buf *row, int max_cells);
+    int (*wake)(void);
+    int interval_ms;
+};
 
 struct input *input_new(void);
 void input_free(struct input *in);
 
 /* Return a malloc'd message, which may contain '\n'; return NULL on EOF or a double Ctrl-C quit,
  * after erasing the prompt so the cursor rests where it began. Ctrl-C with text clears the buffer
- * and editing continues. */
-/* With a wake callback, an idle tty may yield an empty string without submitting the draft.
- * The callback runs on the input thread and must not write to the terminal. */
-char *input_readline(struct input *in, const char *prompt, int (*wake)(void));
+ * and editing continues. If watch->wake reports a result, yield an empty string without
+ * submitting the draft. */
+char *input_readline(struct input *in, const char *prompt, const struct input_watch *watch);
 
 /* Read through the end marker after a bracketed paste starts. Returns an owned body. */
 char *input_read_paste(void);

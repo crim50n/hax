@@ -77,11 +77,6 @@ static void disable_raw_mode(struct picker *picker)
     picker->raw_mode_active = 0;
 }
 
-static int read_byte_blocking(unsigned char *output)
-{
-    return raw_read(output, -1);
-}
-
 static int read_byte_timeout(unsigned char *output, int timeout_ms)
 {
     return raw_read(output, timeout_ms);
@@ -597,13 +592,16 @@ long picker_run(const struct picker_opts *options)
     /* Selection, not the search field, is the focus indicator. */
     fputs(ANSI_CURSOR_HIDE, stdout);
     fflush(stdout);
-    paint(&picker);
-
     long result = -1;
     for (;;) {
+        int timeout = options->refresh ? options->refresh(options->refresh_user) : -1;
+        paint(&picker);
         unsigned char byte;
-        if (read_byte_blocking(&byte) <= 0)
+        int ready = read_byte_timeout(&byte, timeout);
+        if (ready < 0)
             break;
+        if (!ready)
+            continue;
 
         if (byte == 0x04 && options->alternate && picker.core.match_count) {
             *options->alternate = 1;
@@ -617,7 +615,6 @@ long picker_run(const struct picker_opts *options)
             result = (long)picker.core.matches[picker.core.selection];
             break;
         }
-        paint(&picker);
     }
 
     /* Leave the cursor at column 0 of a clean line for the caller's next output. */

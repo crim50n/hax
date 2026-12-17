@@ -161,6 +161,21 @@ static void test_erase_clears_each_screen_row(void)
     live_region_free(&region);
 }
 
+static void test_replace_top_preserves_caret_and_updates_reflow(void)
+{
+    struct live_region region = {0};
+    struct buf out = {0};
+    int widths[] = {4, 8, 8, 8};
+    paint_rows(&region, widths, 4, 2, 3);
+    live_region_replace_top(&region, &out, "longer status", 13);
+    EXPECT_STR_EQ(out.data,
+                  ANSI_CURSOR_SAVE "\x1b[2A\rlonger status" ANSI_ERASE_LINE ANSI_CURSOR_RESTORE);
+    EXPECT(region.cursor_col == 3);
+    expect_rewind(&region, 10, "\x1b[3A\r");
+    buf_free(&out);
+    live_region_free(&region);
+}
+
 static void test_leave_moves_to_last_screen_row(void)
 {
     struct live_region region = {0};
@@ -197,6 +212,7 @@ int main(void)
     test_rewind_keeps_cursor_after_row_end_on_its_row();
     test_unknown_width_assumes_no_rewrap();
     test_erase_clears_each_screen_row();
+    test_replace_top_preserves_caret_and_updates_reflow();
     test_leave_moves_to_last_screen_row();
     T_REPORT();
 }

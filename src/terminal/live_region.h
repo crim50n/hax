@@ -40,6 +40,11 @@ void live_region_add_row(struct live_region *region, struct buf *out, const char
 void live_region_end_frame(struct live_region *region, struct buf *out, int cursor_row,
                            int cursor_col);
 
+/* Replace the top row without repainting the rest or disturbing the caret. The terminal
+ * dimensions must still match the last frame. */
+void live_region_replace_top(struct live_region *region, struct buf *out, const char *bytes,
+                             int cells);
+
 /* Erase every painted row and leave the cursor at column 0 of the region's top row, with the
  * region empty. */
 void live_region_erase(struct live_region *region, struct buf *out, int terminal_cols);

@@ -308,8 +308,9 @@ The model gets the report before its next request, after any current batch of to
 prompt, hax resumes automatically and keeps your draft and cursor position. If you paused or
 interrupted a turn, or it stopped on an error or turn limit, press Enter to continue.
 
-Use `/tasks open` to pick a task. Enter shows a command's output so far or starts a message to
-a subagent. Ctrl-D stops the selected task. Esc closes the list.
+An animated count above the prompt shows how many commands and subagents are still running.
+Use `/tasks open` to see live status and elapsed time. Enter shows a command's output so far or
+starts a message to a subagent. Ctrl-D stops the selected task. Esc closes the list.
 
 Ask hax to delegate independent work to subagents. Each starts in the background with its own
 conversation in the same directory. The `general` role inherits the current provider, model and

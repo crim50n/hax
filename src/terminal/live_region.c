@@ -99,6 +99,19 @@ void live_region_end_frame(struct live_region *region, struct buf *out, int curs
     region->cursor_col = cursor_col;
 }
 
+void live_region_replace_top(struct live_region *region, struct buf *out, const char *bytes,
+                             int cells)
+{
+    if (!region->row_count)
+        return;
+    buf_append_str(out, ANSI_CURSOR_SAVE);
+    append_csi(out, region->cursor_row, 'A');
+    buf_append_str(out, "\r");
+    buf_append_str(out, bytes);
+    buf_append_str(out, ANSI_ERASE_LINE ANSI_CURSOR_RESTORE);
+    region->row_widths[0] = cells;
+}
+
 /* Erase line by line: erase-below from the top of the screen can push a stale screen into
  * scrollback in tmux and some terminals, and its screen-wide damage makes multiplexers repaint far
  * more than the region. Cursor-down clamps at the bottom instead of scrolling, so the saved

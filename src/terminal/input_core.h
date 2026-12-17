@@ -56,6 +56,8 @@ struct input {
 
     /* The visible edit area: clip indicators included, and the cursor resting at the caret. */
     struct live_region region;
+    const struct input_watch *watch;
+    int status_visible;
     int window_top;
     int ghost_painted; /* the last paint drew ghost text after the buffer */
 

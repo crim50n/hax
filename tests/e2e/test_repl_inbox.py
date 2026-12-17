@@ -2,6 +2,7 @@
 """Composing, steering and queuing prompts while the REPL is working."""
 
 import os
+import re
 
 import harness
 
@@ -120,6 +121,13 @@ def test_background_wakes_idle_editor() -> None:
     term.type("drft")
     term.send("C-b", "C-b")
     term.wait_for("❯ drft")
+    term.wait_for("1 background task · /tasks")
+    term.record_output()
+    frames = term.wait_output(b"1 background task", count=3).decode()
+    glyphs = re.findall(r"(\S) 1 background task", frames)
+    harness.expect(len(set(glyphs)) > 1, "the background indicator animates while editing")
+    term.resize(44, 18)
+    term.wait_for("❯ drft")
     term.write_fifo(term.workdir / "fifo", "delivered once\n")
     term.wait_for("Second answer.")
     term.wait_for("❯ drft")
@@ -127,6 +135,7 @@ def test_background_wakes_idle_editor() -> None:
     term.wait_for("❯ draft")
     screen = term.screen()
     harness.expect(screen.count("delivered once") == 1, screen)
+    harness.expect("1 background task" not in screen, screen)
     harness.expect("▌ drft" not in screen, screen)
 
 
@@ -162,7 +171,14 @@ def test_background_wait_and_pause() -> None:
     term.wait_for("pausing...")
     term.send("C-b")
     term.wait_for("❯ paused — enter to continue")
+    term.wait_for("1 background task")
+    term.type("/tasks open")
+    term.send("Enter")
+    term.wait_for("Enter show output")
     term.write_fifo(term.workdir / "gate", "completion\n")
+    term.wait_for("done shell")
+    term.send("Escape")
+    term.wait_for("❯ paused — enter to continue")
     term.type("/tasks")
     term.send("Enter")
     term.wait_for("exit 0")

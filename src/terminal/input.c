@@ -424,6 +424,17 @@ static void paint(struct input *in)
     buf_append_str(&frame, ANSI_SYNC_BEGIN);
     live_region_rewind(&in->region, &frame, in->terminal_columns);
 
+    in->status_visible = 0;
+    if (in->watch && in->terminal_rows > row_limit && in->display_columns > 2) {
+        struct buf row = {0};
+        int cells = in->watch->status(&row, in->display_columns - 1);
+        if (cells > 0) {
+            live_region_add_row(&in->region, &frame, row.data, row.len, cells);
+            in->status_visible = 1;
+        }
+        buf_free(&row);
+    }
+
     if (clipped)
         add_clip_indicator(&in->region, &frame, first_row, in->display_columns);
 
@@ -466,7 +477,7 @@ static void paint(struct input *in)
                            in->display_columns);
 
     int cursor_row = clipped ? layout.cursor_row - first_row + 1 : layout.cursor_row;
-    live_region_end_frame(&in->region, &frame, cursor_row, layout.cursor_col);
+    live_region_end_frame(&in->region, &frame, cursor_row + in->status_visible, layout.cursor_col);
     buf_append_str(&frame, ANSI_SYNC_END);
     write_frame(&frame);
     buf_free(&frame);
@@ -476,6 +487,12 @@ static void paint(struct input *in)
 
 static void leave_edit_area(struct input *in)
 {
+    if (in->status_visible) {
+        const struct input_watch *watch = in->watch;
+        in->watch = NULL;
+        paint(in);
+        in->watch = watch;
+    }
     struct buf frame;
     buf_init(&frame);
     live_region_leave(&in->region, &frame, in->terminal_columns);
@@ -1280,8 +1297,35 @@ void input_history_open_tty(struct input *in, const char *path, int persist)
         input_history_load(in, path);
 }
 
+/* A timer tick should not reflow a long paste or retransmit the draft. */
+static void refresh_status(struct input *in)
+{
+    int cols = in->terminal_columns;
+    int rows = in->terminal_rows;
+    refresh_terminal_size(in);
+    if (cols != in->terminal_columns || rows != in->terminal_rows) {
+        paint(in);
+        return;
+    }
+    if (!in->status_visible)
+        return;
+    struct buf row = {0};
+    int cells = in->watch->status(&row, in->display_columns - 1);
+    if (cells > 0) {
+        struct buf frame = {0};
+        buf_append_str(&frame, ANSI_SYNC_BEGIN);
+        live_region_replace_top(&in->region, &frame, row.data, cells);
+        buf_append_str(&frame, ANSI_SYNC_END);
+        write_frame(&frame);
+        buf_free(&frame);
+    } else {
+        paint(in);
+    }
+    buf_free(&row);
+}
+
 /* Wait for the next key, painting a pending hint once typing pauses. */
-static int read_key(struct input *in, unsigned char *key, int (*wake)(void))
+static int read_key(struct input *in, unsigned char *key)
 {
     if (in->hint_state == INPUT_HINT_PENDING) {
         int ready = read_byte_timeout(key, HINT_DELAY_MS);
@@ -1291,19 +1335,20 @@ static int read_key(struct input *in, unsigned char *key, int (*wake)(void))
         refresh_terminal_size(in);
         paint(in);
     }
-    if (!wake)
-        return read_byte_blocking(key);
-    while (!wake()) {
-        int ready = read_byte_timeout(key, 100);
+    while (in->watch && (in->status_visible || in->watch->wake)) {
+        if (in->watch->wake && in->watch->wake())
+            return 0;
+        int ready = read_byte_timeout(key, in->watch->interval_ms);
         if (ready)
             return ready;
+        refresh_status(in);
     }
-    return 0;
+    return read_byte_blocking(key);
 }
 
 /* ---------------- public API ---------------- */
 
-char *input_readline(struct input *in, const char *prompt, int (*wake)(void))
+char *input_readline(struct input *in, const char *prompt, const struct input_watch *watch)
 {
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         /* Prevent a stale seed from reaching a later interactive read. */
@@ -1320,6 +1365,7 @@ char *input_readline(struct input *in, const char *prompt, int (*wake)(void))
     }
 
     in->prompt = prompt;
+    in->watch = watch;
     refresh_terminal_size(in);
     in->len = 0;
     in->cursor = 0;
@@ -1350,8 +1396,8 @@ char *input_readline(struct input *in, const char *prompt, int (*wake)(void))
 
     while (!submit && !eof) {
         unsigned char c;
-        int r = read_key(in, &c, wake);
-        if (!r && wake) {
+        int r = read_key(in, &c);
+        if (!r && watch && watch->wake) {
             erase_edit_area(in);
             disable_raw_mode(in);
             return xstrdup("");

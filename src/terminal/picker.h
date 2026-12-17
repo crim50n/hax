@@ -25,6 +25,10 @@ struct picker_opts {
     int repeat_clipped_label;
     /* Optional second action. Ctrl-D accepts the current item and sets this flag. */
     int *alternate;
+    /* Update details in place without changing labels or order. Return the delay in
+     * milliseconds until the next refresh, or -1 to wait for input. */
+    int (*refresh)(void *user);
+    void *refresh_user;
 };
 
 /* Opens an interactive, type-to-filter list and returns an index into `items`. The filter matches

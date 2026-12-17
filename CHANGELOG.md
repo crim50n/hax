@@ -15,6 +15,8 @@ notes (see [docs/releasing.md](docs/releasing.md)).
   to steer a running subagent or continue a recorded one.
 - Move a running command or wait to the background with Ctrl-B or Ctrl-X then B. Use `/tasks open`
   to preview output, message a subagent or stop a task.
+- An animated count above the prompt shows background work. `/tasks open` updates each task's
+  status and elapsed time while you browse.
 
 ### Changed
 

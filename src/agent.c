@@ -36,6 +36,7 @@
 #include "render/markdown.h"
 #include "render/md_print.h"
 #include "render/render_ctx.h"
+#include "render/spinner.h"
 #include "system/clock.h"
 #ifdef _WIN32
 #include "system/fd.h"
@@ -67,6 +68,16 @@ static const char *build_prompt(char *buffer, size_t size)
     else
         snprintf(buffer, size, ANSI_BOLD ">" ANSI_BOLD_OFF " ");
     return buffer;
+}
+
+static int background_status(struct buf *row, int max_cells)
+{
+    size_t count = task_running_count();
+    if (!count)
+        return 0;
+    char label[64];
+    snprintf(label, sizeof(label), "%zu background task%s · /tasks", count, count == 1 ? "" : "s");
+    return spinner_format_status(row, spinner_glyph_now(), label, 0, max_cells);
 }
 
 /* Raw ANSI goes in as zero-width controls, or it would commit a pending newline before the next
@@ -1237,11 +1248,17 @@ int agent_run(struct provider **provider_io, const struct hax_opts *options)
             }
             cursor_show();
             /* A runtime theme change recolors the next prompt. */
-            int watch = state.resume_reason == AGENT_RESUME_NONE && current_provider &&
-                        session.model && *session.model && task_has_pending();
+            int can_resume = state.resume_reason == AGENT_RESUME_NONE && current_provider &&
+                             session.model && *session.model;
+            struct input_watch watch = {
+                .status = background_status,
+                .wake = can_resume ? task_notes_ready : NULL,
+                .interval_ms = SPINNER_FRAME_INTERVAL_MS,
+            };
+            int pending = task_has_pending();
             line = input_readline(input, build_prompt(prompt_buffer, sizeof(prompt_buffer)),
-                                  watch ? task_notes_ready : NULL);
-            if (watch && line && !*line && task_notes_ready()) {
+                                  pending ? &watch : NULL);
+            if (pending && can_resume && line && !*line && task_notes_ready()) {
                 inbox_resume_draft(state.inbox, input);
                 background_resume = 1;
             }
