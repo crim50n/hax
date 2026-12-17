@@ -39,7 +39,8 @@ like this.
 
 ## Install
 
-hax runs on Linux, macOS, FreeBSD, OpenBSD, and Windows x64. The BSDs build from source only.
+hax runs on Linux, macOS, FreeBSD, OpenBSD, Android (Termux), and Windows x64. The BSDs build
+from source only.
 
 Download a build from [Releases](../../releases) or [build from source](#from-source).
 
@@ -47,6 +48,21 @@ On Linux (x86_64 and aarch64) and macOS (Apple Silicon), unpack the `hax` binary
 directory on your `PATH`. The Linux binaries are fully static, and the macOS one needs only
 libraries that ship with macOS. If macOS refuses to run a binary downloaded through a browser,
 clear its quarantine flag with `xattr -d com.apple.quarantine hax`.
+
+### Android ARM64 (Termux)
+
+Download the `android-aarch64.tar.gz` build from [Releases](../../releases). It uses Android DNS
+and Termux's `libcurl` and CA certificates. The `linux-aarch64` build can start in Termux but
+fail to connect to providers.
+
+In Termux, run the following from the directory containing the downloaded archive (replace
+`X.Y.Z+xN` with the release version):
+
+```sh
+pkg install libcurl ca-certificates
+tar -xzf hax-X.Y.Z+xN-android-aarch64.tar.gz -C "$PREFIX/bin" hax
+hax --version
+```
 
 ### Windows x64
 

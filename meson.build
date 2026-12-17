@@ -1,5 +1,5 @@
 project('hax', 'c',
-    version: '0.7.0+x2',
+    version: '0.7.0+x3',
     license: 'MIT',
     default_options: [
         'c_std=c11',

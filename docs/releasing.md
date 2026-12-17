@@ -1,8 +1,9 @@
 # Releasing
 
 Pushing a `v*` tag runs the [release workflow](../.github/workflows/release.yml), which publishes
-a [GitHub release](../../../releases) with the source tarball, Linux, macOS and Windows binaries,
-and a `SHA256SUMS` file. The matching [changelog](../CHANGELOG.md) section supplies the notes.
+a [GitHub release](../../../releases) with the source tarball, Android, Linux, macOS and Windows
+binaries, and a `SHA256SUMS` file. The matching [changelog](../CHANGELOG.md) section supplies
+the notes.
 
 Fork releases keep the upstream version and add `+xN` as [SemVer](https://semver.org/) build
 metadata. For example, `v0.7.0+x1` is the first extended build of `v0.7.0`. Increment `N` for
@@ -23,6 +24,18 @@ To cut a release:
 The tag push runs the full CI matrix and, in parallel, the release workflow: it fails early if
 the tag does not match the `meson.build` version, builds and tests every artifact, then publishes
 the release. Prerelease tags (`-rc.N`) are published as GitHub prereleases.
+
+## Android binary
+
+[`scripts/build_android.sh`](../scripts/build_android.sh) cross-compiles the Termux binary on
+x86_64 Debian or Ubuntu. Install `curl meson ninja-build pkg-config` and set `ANDROID_NDK_HOME`
+to the Android NDK directory. The script downloads the ARM64 libraries from Termux's signed
+repository, links jansson statically and checks the Android loader and shared libraries.
+
+To smoke-test `hax-X.Y.Z+xN-android-aarch64.tar.gz`, follow the
+[Termux installation instructions](../README.md#android-arm64-termux). Run `hax`, choose
+`/login codex` and select **device code**. A code should appear without setting `SSL_CERT_FILE`
+or configuring DNS.
 
 ## Windows binaries
 

@@ -21,6 +21,9 @@ jobs:
     strategy:
       matrix:
         include:
+          - os: ubuntu-24.04
+            platform: android
+            arch: aarch64
           - os: ubuntu-26.04
             platform: linux
             arch: x86_64
@@ -37,6 +40,12 @@ jobs:
       - name: Check tag matches project version
         run: |
           grep -Fq "version: '${GITHUB_REF_NAME#v}'," meson.build
+      # The Ubuntu 24.04 image provides the Android NDK.
+      - name: Install Android build tools
+        if: ${{ matrix.platform == 'android' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build pkg-config
       # build_linux.sh provisions its own container.
       - name: Install dependencies
         if: ${{ matrix.platform == 'macos' }}
